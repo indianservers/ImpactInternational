@@ -5,12 +5,12 @@ public static class ActivityPolicy
 {
     public static readonly string[] Types = ["Service", "Leadership", "Business", "Training", "Nari Cell"];
     public static readonly string[] Levels = ["Club", "Region", "National"];
-    public static (DateTimeOffset Start, DateTimeOffset End) FinancialYear(Org root)
+    public static (DateTimeOffset Start, DateTimeOffset End) FinancialYear(Org root, int? startYear = null)
     {
         var zone = TimeZoneInfo.FindSystemTimeZoneById(root.TimeZone);
         var now = TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, zone);
         var month = Math.Clamp(root.FiscalStartMonth, 1, 12);
-        var start = new DateTime(now.Month < month ? now.Year - 1 : now.Year, month, 1);
+        var start = new DateTime(startYear ?? (now.Month < month ? now.Year - 1 : now.Year), month, 1);
         var end = start.AddYears(1);
         return (new DateTimeOffset(start, zone.GetUtcOffset(start)).ToUniversalTime(), new DateTimeOffset(end, zone.GetUtcOffset(end)).ToUniversalTime());
     }

@@ -1,12 +1,15 @@
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
+import { Activity, CalendarClock, ChartColumnIncreasing, FileText, Network, ShieldCheck, Target, Users } from "lucide-react";
 import { api } from "../api";
-import { ErrorBox, PageHeader, Skeleton, useWorkspace } from "../App";
+import { ErrorBox, Skeleton, useWorkspace } from "../App";
 import { Field, ModalForm, useAction, useDebounce } from "../GovernanceUI";
 import PresidentStatistics from "./PresidentStatistics";
 import { IciCareerProfile } from "./IciCareerProfile";
 import { presidentAnnouncementPermission } from "../navigation";
+import DashboardBanner from "./DashboardBanner";
+import { FinancialYearSelect } from "./LeadershipDirectoryStatistics";
 import "./IciWorkspace.css";
 
 export const iciRoleNames = [
@@ -67,6 +70,9 @@ export default function IciWorkspace() {
   const { w } = useWorkspace(),
     q = useIci("/context"),
     [tab, setTab] = useState("Overview");
+  const requests = useIci("/requests", tab === "Overview");
+  const submitted = useIci("/requests?status=Submitted", tab === "Overview");
+  const activities = useIci("/reports", tab === "Overview");
   useEffect(() => setTab("Overview"), [w?.id]);
   if (q.isPending) return <Skeleton />;
   if (q.error) return <ErrorBox error={q.error} />;
@@ -89,26 +95,47 @@ export default function IciWorkspace() {
     "My profile",
     "Role catalog",
   ];
+  const metrics = [
+    { label: "Organizations in scope", value: c.units.length, icon: Network, tab: "Overview", detail: "Active organizational units" },
+    { label: "Activities", value: activities.data?.total, icon: Activity, tab: "Activities", detail: "Current financial year" },
+    { label: "Requests", value: requests.data?.total, icon: FileText, tab: "Requests", detail: "Visible across all statuses" },
+    { label: "Submitted requests", value: submitted.data?.total, icon: CalendarClock, tab: "Requests", detail: "Currently submitted" },
+  ];
+  const scopeCounts = ["International", "National", "Region", "Club"].map(level => ({
+    level,
+    count: c.units.filter((unit: { level: string }) => unit.level === level).length,
+  }));
+  const scopeMax = Math.max(1, ...scopeCounts.map(({ count }) => count));
   return (
-    <div className="ici-workspace">
-      <PageHeader
-        title={c.role + " workspace"}
-        eyebrow="ICI LEADERSHIP"
-        description={[c.slot, c.portfolio, w?.organization]
-          .filter(Boolean)
-          .join(" · ")}
-      >
+    <div className="ici-workspace platform-dashboard leadership-dashboard">
+      <DashboardBanner title={c.role} role={c.role} description={[w?.organization, c.slot, c.portfolio].filter(Boolean).join(" · ")} />
+      <div className="pi-toolbar leadership-toolbar">
+        <span><i /> Authorized organization: <b>{w?.organization}</b></span>
         {w?.permissions.includes(presidentAnnouncementPermission) && <div className="header-actions">
           <Link className="button secondary" to="/app/announcements">Announcements</Link>
           {c.role !== "Club President" && <Link className="button secondary" to="/app/community/review">Review public posts</Link>}
           <Link className="button" to="/app/community?compose=activity">Publish activity</Link>
         </div>}
-      </PageHeader>
+      </div>
+      {tab === "Overview" && (
+        <>
+          <section className="pi-kpis leadership-kpis" aria-label="Workspace metrics">
+            {metrics.map(({ label, value, icon: Icon, tab: destination, detail }) => (
+              <button type="button" className="pi-kpi" key={label} onClick={() => setTab(destination)}>
+                <span className="pi-icon"><Icon size={23} /></span>
+                <span><span className="leadership-kpi-label">{label}</span><strong>{value?.toLocaleString() ?? "—"}</strong><small>{detail}</small></span>
+              </button>
+            ))}
+          </section>
+          <ErrorBox error={requests.error || submitted.error || activities.error} />
+        </>
+      )}
       <nav className="ici-tabs" aria-label="Leadership workspace views">
         {tabs.map((t) => (
           <button
             className={tab === t ? "active" : "secondary"}
             key={t}
+            aria-pressed={tab === t}
             onClick={() => setTab(t)}
           >
             {t}
@@ -117,6 +144,31 @@ export default function IciWorkspace() {
       </nav>
       {tab === "Overview" ? (
         <>
+          <div className="pi-primary-grid leadership-overview">
+            <section className="pi-panel pi-priorities">
+              <header><Target /><div><h2>Your workspaces</h2><p>Open the tools available to your role.</p></div></header>
+              <div className="pi-priority-list leadership-workspaces">
+                {[
+                  { tab: "Requests", icon: FileText },
+                  { tab: "Activity reports", icon: Activity },
+                  { tab: "Members", icon: Users },
+                  { tab: "Event approvals", icon: ShieldCheck },
+                ].filter(item => tabs.includes(item.tab)).map(({ tab: destination, icon: Icon }) => (
+                  <button type="button" key={destination} onClick={() => setTab(destination)}>
+                    <span className="pi-priority-icon"><Icon size={21} /></span>{destination}
+                  </button>
+                ))}
+              </div>
+            </section>
+            <section className="pi-panel pi-operations">
+              <header><ChartColumnIncreasing /><div><h2>Operational overview</h2><p>Active units by organizational level.</p></div></header>
+              <div className="pi-distribution leadership-distribution">
+                {scopeCounts.map(({ level, count }) => (
+                  <div key={level}><span>{level}</span><i aria-hidden="true"><b style={{ width: `${count / scopeMax * 100}%` }} /></i><strong>{count.toLocaleString()}</strong></div>
+                ))}
+              </div>
+            </section>
+          </div>
           <section className="panel">
             <h2>Your responsibilities</h2>
             <div className="ici-responsibilities">
@@ -604,9 +656,10 @@ function RequestForm({ context: c, initial, initialKind, onClose, onSaved }: any
   const memberTerm = useDebounce(memberSearch),
     eventTerm = useDebounce(eventSearch);
   const kind = f.kind;
+  const ownUnit = kind === "EventReport" && ["Club President", "Regional President"].includes(c.role);
   const reports = useIci(
     "/reports?" +
-      new URLSearchParams({ search: eventTerm, page: String(eventPage) }),
+      new URLSearchParams({ search: eventTerm, page: String(eventPage), ...(ownUnit && w ? { orgId: w.orgId, exactOrg: "true" } : {}) }),
     !!kind && ["EventBid", "EventReport", "FinancialAid"].includes(kind),
   );
   const clearances = useIci(
@@ -641,6 +694,7 @@ function RequestForm({ context: c, initial, initialKind, onClose, onSaved }: any
   });
   const definition = c.definitions.find((d: any) => d.name === f.role);
   const units = c.units.filter((o: any) =>
+    ownUnit ? o.id === w?.orgId :
     ["TitleClearance", "Subscription", "ClubMapping"].includes(kind)
       ? o.level === "Club"
       : ["ClubCreation", "RegionMapping"].includes(kind)
@@ -694,6 +748,7 @@ function RequestForm({ context: c, initial, initialKind, onClose, onSaved }: any
             set({
               ...f,
               kind: e.target.value,
+              orgId: e.target.value === "EventReport" && ["Club President", "Regional President"].includes(c.role) ? w?.orgId : f.orgId,
               eventId: "",
               targetOrgId: "",
               relatedRequestId: "",
@@ -1086,20 +1141,27 @@ function RequestForm({ context: c, initial, initialKind, onClose, onSaved }: any
 
 function Activities({ context: c }: any) {
   const [org, setOrg] = useState(""),
+    [year, setYear] = useState(""),
+    [currentYear, setCurrentYear] = useState<number>(),
     [search, setSearch] = useState(""),
     [page, setPage] = useState(1);
   const q = useIci(
     "/reports?" +
       new URLSearchParams({
         ...(org ? {orgId: org} : {}),
+        ...(year ? {financialYear: year} : {}),
         search: useDebounce(search),
         page: String(page),
       }),
   );
+  useEffect(() => {
+    if (q.data?.currentFinancialYear) setCurrentYear(q.data.currentFinancialYear);
+  }, [q.data?.currentFinancialYear]);
   return (
     <section className="panel">
       <h2>Authorized activity reports</h2>
       <div className="ici-filters">
+        {currentYear && <FinancialYearSelect current={currentYear} value={year} onChange={value => { setYear(value); setPage(1); }} />}
         <label>
           Region / club
           <select
@@ -1128,10 +1190,11 @@ function Activities({ context: c }: any) {
           />
         </label>
       </div>
-      <p>
+      <ErrorBox error={q.error} />
+      {q.isPending ? <Skeleton /> : q.data && <p>
         {q.data?.total || 0} activities · {q.data?.participants || 0} ICI member
         participants · {q.data?.volunteers || 0} volunteers
-      </p>
+      </p>}
       {q.data?.items.map((e: any) => (
         <div className="context-row" key={e.id}>
           <Link to={"/app/events/" + e.id}>

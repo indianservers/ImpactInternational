@@ -159,13 +159,15 @@ public class Access(Db db, IHttpContextAccessor ctx)
 
     public async Task<string[]> Grants(Assignment w)
     {
-        if(await db.Users.AnyAsync(u=>u.Id==w.UserId&&u.PlatformAdmin))return All;
+        // Discovery is a workspace baseline, not an assignable role grant.
+        if(await db.Users.AnyAsync(u=>u.Id==w.UserId&&u.PlatformAdmin))return [.. All, NetworkingEndpoints.View];
         var role=await db.Roles.Where(r=>r.Id==w.RoleId&&r.TenantId==w.TenantId).Select(r=>r.Name).SingleOrDefaultAsync() ?? "";
         var grants=IciPolicy.IsRole(role)?IciPolicy.Permissions(role):await db.RolePermissions.Where(x=>x.RoleId==w.RoleId).Select(x=>x.PermissionId).ToArrayAsync();
         if(role is not "Association Super Admin" and not "Main Admin")grants=grants.Where(p=>!p.StartsWith("communications.")).ToArray();
         if (LeaderCommunications.PresidentLevels.ContainsKey(role))
             grants = [.. grants, LeaderCommunications.MemberAnnouncements];
         if(!IciPolicy.IsRole(role)&&LeaderCommunications.PresidentLevels.ContainsKey(role))grants=grants.Concat(new[]{"members.approve","members.view","directory.view","leadership.view","governance.approve"}).Distinct().ToArray();
+        grants = [.. grants, NetworkingEndpoints.View];
         var disabled=await db.TenantBrandings.Where(b=>b.TenantId==w.TenantId).Select(b=>b.DisabledFeatures).SingleOrDefaultAsync();
         if(disabled==null||disabled=="[]")return grants;
         var features=GovernanceService.Unpack<string[]>(disabled);

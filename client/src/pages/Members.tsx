@@ -305,11 +305,13 @@ export default function Members({
         title={directory ? "Impact member directory" : "Impact Members"}
         description={
           directory
-            ? "Connect with Impact members, shared expertise, and opportunities to serve."
+            ? "Find active Impact members who have opted into the directory."
             : "Manage member profiles, affiliations, and membership records across Impact International."
         }
       >
         <div className="header-actions">
+          {directory && grants.includes("leadership.view") && <Link className="button secondary" to="/app/leadership/directory">Leadership People Directory</Link>}
+          {directory && !grants.includes("leadership.view") && grants.includes("members.view") && <Link className="button secondary" to="/app/members">Authorized member records</Link>}
           {!directory && grants.includes("members.invite") && (
             <button className="secondary" aria-label="Invite member" onClick={() => setDrawer("invite")}>
               <Mail size={16} />

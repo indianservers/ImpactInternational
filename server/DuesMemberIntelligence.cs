@@ -9,10 +9,10 @@ public static partial class DuesCenter
         api.MapGet("/member-intelligence", async (Access a, CommunicationService comm, Guid orgId, string currency="", string status="", string search="", int page=1, DateOnly? from=null, DateOnly? to=null) =>
         {
             var w=await Workspace(a,comm,View);var db=a.Db;
-            Check(await a.Visible(w).AnyAsync(o=>o.Id==orgId),"Organization outside your scope.",404);
+            Check(await IciPolicy.FinanceUnits(a,w).AnyAsync(o=>o.Id==orgId),"Organization outside your scope.",404);
             Check(page>=1&&search.Length<=100&&(currency==""||currency.Length==3)&&new[]{"","Paid","Partial","Unpaid","No dues","Overdue","Verification","HasPaid","Pending"}.Contains(status),"Invalid member filters.");
             Check(from==null||to==null||from<=to,"Invalid dates.");
-            var scope=a.Visible(w).Where(o=>a.Tree(w.TenantId,orgId).Any(t=>t.Id==o.Id));
+            var scope=IciPolicy.FinanceUnits(a,w).Where(o=>a.Tree(w.TenantId,orgId).Any(t=>t.Id==o.Id));
             var mq=db.Memberships.AsNoTracking().Where(m=>m.TenantId==w.TenantId&&scope.Any(o=>o.Id==m.ClubId));
             Check(await mq.CountAsync()<=20000,"Choose a smaller scope; member intelligence supports 20,000 memberships.");
             var roster=await mq.Select(m=>new{m.Id,m.PersonId,m.Number,club=m.Club.Name,name=db.Persons.Where(p=>p.Id==m.PersonId).Select(p=>p.DisplayName).First()}).ToListAsync();

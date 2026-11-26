@@ -74,6 +74,18 @@ public class FinanceService(
 
     public async Task<Assignment> Workspace() => await A.WorkspaceAny(Permissions);
 
+    public async Task<IQueryable<FinanceEntity>> ReadableEntities(Assignment w)
+    {
+        var entities = Db.FinanceEntitys.Where(e => e.TenantId == w.TenantId && e.Active);
+        if ((await A.User()).PlatformAdmin) return entities;
+        var office = await IciPolicy.Role(A, w);
+        if (IciPolicy.OwnUnitActivityReports(office)) return entities.Where(e => e.OrgId == w.OrgId);
+        if (IciPolicy.AssociationMemberReaders.Contains(office))
+            return entities.Where(e => A.Tree(w.TenantId, w.OrgId).Any(o => o.Id == e.OrgId));
+        return entities.Where(e => Db.FinanceGrants.Any(g => g.TenantId == w.TenantId && g.EntityId == e.Id && g.UserId == w.UserId
+            && new[] { "Reader", "Billing", "Reviewer", "Treasurer", "Owner" }.Contains(g.Role)));
+    }
+
     public async Task<FinanceEntity> Entity(Guid id, string permission = "finance.view")
     {
         var w = await Workspace();
@@ -103,7 +115,10 @@ public class FinanceService(
             : permission == "finance.approve" ? new[] { "Reviewer", "Treasurer", "Owner" }
             : new[] { "Treasurer", "Owner" };
         Check(
-            (await A.User()).PlatformAdmin || role != null && allowed.Contains(role),
+            permission == "finance.view"
+                ? await (await ReadableEntities(w)).AnyAsync(x => x.Id == id)
+                : (await A.User()).PlatformAdmin
+                    || role != null && allowed.Contains(role) && (!IciPolicy.OwnUnitActivityReports(await IciPolicy.Role(A, w)) || e!.OrgId == w.OrgId),
             "Explicit financial entity authority required; hierarchy alone does not grant access.",
             403
         );

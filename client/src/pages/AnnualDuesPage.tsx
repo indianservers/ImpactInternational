@@ -53,10 +53,10 @@ type Report = {
   items: Member[];
 };
 
-export default function AnnualDuesPage({ initialSettings = false }: { initialSettings?: boolean }) {
+export default function AnnualDuesPage({ initialSettings = false, initialView = "region" }: { initialSettings?: boolean; initialView?: ReportView }) {
   const { w } = useWorkspace();
   const [showSettings, setShowSettings] = useState(initialSettings);
-  const [view, setView] = useState<ReportView>("region");
+  const [view, setView] = useState<ReportView>(initialView);
   const [region, setRegion] = useState("");
   const [club, setClub] = useState("");
   const [year, setYear] = useState("");

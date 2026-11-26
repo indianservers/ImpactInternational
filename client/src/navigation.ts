@@ -27,7 +27,7 @@ const featureSections = [
     tab("Settings", "/membership-settings", "members.workflow.manage"),
   ] },
   { id: "networking", label: "Networking", icon: Users, tabs: [
-    tab("Discover people", "/networking", "directory.view"), tab("Activity feed", "/community", "directory.view"),
+    tab("Discover people", "/networking", "networking.view"), tab("Activity feed", "/community", "directory.view"),
     tab("Activity reports", "/community/reports", "communications.manage", "reports.view", "governance.reports"),
     tab("My connections", "/networking/connections", "directory.view"), tab("My networking profile", "/networking/profile", "directory.view"),
   ] },

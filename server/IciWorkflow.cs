@@ -140,6 +140,8 @@ public static class IciWorkflow
         Check(input.Title is { Length: >= 3 and <= 200 } && input.Description is { Length: <= 12000 } && input.Reference is { Length: <= 300 } && input.Code is { Length: <= 40 } && input.Email is { Length: <= 200 } && input.Country is { Length: <= 120 } && input.City is { Length: <= 120 }, "Enter valid request details.");
         Check(input.Amount is >= 0 and <= 1000000000 && input.MemberCount is >= 0 and <= 1000000 && input.VolunteerCount is >= 0 and <= 1000000 && input.Hours is >= 0 and <= 100000, "Invalid amounts, participants or hours.");
         Check(await a.Visible(w).AnyAsync(o => o.Id == input.OrgId && o.Status == "Active"), "Request is outside your organizational scope.", 403);
+        if (input.Kind == "EventReport" && IciPolicy.OwnUnitActivityReports(role))
+            Check(input.OrgId == w.OrgId, "Submit activity reports only for your assigned club or region.", 403);
         var level = await (from o in a.Db.Orgs join l in a.Db.Levels on o.LevelId equals l.Id where o.Id == input.OrgId select l.Name).SingleAsync();
         if (input.Kind is "TitleClearance" or "Subscription") Check(level == "Club", "Use the requesting club as the owner.");
         if (input.EventId != null) Check(await IciPolicy.Events(a, w, a.Db.Events).AnyAsync(e => e.Id == input.EventId && e.TenantId == w.TenantId && e.OrgId == input.OrgId), "Event is outside this request's scope.", 404);

@@ -125,7 +125,7 @@ const Operations = lazy(() => import("./pages/Operations"));
 const VerifyCertificate = lazy(() =>
   import("./pages/Operations").then((m) => ({ default: m.VerifyCertificate })),
 );
-const primaryNavigation = new Set(["home", "people", "leadership", "activities"]);
+const primaryNavigation = new Set(["home", "people", "networking", "leadership", "activities"]);
 const DelegatedPositions = lazy(() => import("./pages/DelegatedPositions"));
 const IciWorkspace = lazy(() => import("./pages/IciWorkspace"));
 const CertifiedPeople = lazy(() => import("./pages/CertifiedPeople"));
@@ -298,9 +298,14 @@ function Shell() {
     qc.clear();
     nav("/login");
   }
+  const showLeadershipFinance = !w?.permissions.includes("ici.view") || w.permissions.some(permission =>
+    ["finance.view", "finance.manage", "finance.reconcile", "finance.configure", "finance.post", "finance.approve", "finance.dues.reports"].includes(permission)
+  );
   const visibleSections = navigationSections.map((section) => ({
     ...section,
-    tabs: section.tabs.filter((tab) => (tab.to !== "/app/certified-people" || me.data?.platformAdmin) && canOpenTab(tab, w?.permissions || [], experience.data?.disabledFeatures || [])),
+    tabs: section.tabs.filter((tab) => (tab.to !== "/app/certified-people" || me.data?.platformAdmin) &&
+      (tab.to !== "/app/finance" || showLeadershipFinance) &&
+      canOpenTab(tab, w?.permissions || [], experience.data?.disabledFeatures || [])),
   })).filter((section) => section.tabs.length > 0);
   const activeSection = visibleSections.find((section) =>
     section.tabs.some((tab) => matchesTab(location.pathname, tab.to)),

@@ -240,18 +240,24 @@ public static class IciEndpoints
         var coverage = await a.Db.IciRegionCoverages.Where(c => c.TenantId == w.TenantId && a.Visible(w).Any(o => o.Id == c.RegionId)).Select(c => new { c.AssignmentId, c.RegionId }).ToListAsync();
         return new { assignments = rows, coverage, roles = await a.Db.Roles.Where(r => r.TenantId == w.TenantId && IciPolicy.Roles.Select(d => d.Name).Contains(r.Name)).Select(r => new { r.Id, r.Name }).ToListAsync(), admin };
     }
-    static async Task<object> Reports(Access a, Guid? orgId = null, string portfolio = "", string search = "", int page = 1, DateTimeOffset? from = null, DateTimeOffset? to = null)
+    static async Task<object> Reports(Access a, Guid? orgId = null, string portfolio = "", string search = "", int page = 1, DateTimeOffset? from = null, DateTimeOffset? to = null, int? financialYear = null, bool exactOrg = false)
     {
         var w = await a.Workspace("ici.view"); Check(page is > 0 and <= 10000 && search.Length <= 100 && portfolio.Length <= 100, "Invalid report filters.");
-        var root = await a.Db.Orgs.SingleAsync(o => o.TenantId == w.TenantId && o.ParentId == null); var year = ActivityPolicy.FinancialYear(root); var start = from ?? year.Start; var end = to ?? year.End;
+        var root = await a.Db.Orgs.SingleAsync(o => o.TenantId == w.TenantId && o.ParentId == null);
+        var currentYear = TimeZoneInfo.ConvertTime(ActivityPolicy.FinancialYear(root).Start, TimeZoneInfo.FindSystemTimeZoneById(root.TimeZone)).Year;
+        Check(financialYear == null || financialYear >= 1900 && financialYear <= currentYear, "Choose a valid financial year.");
+        var year = ActivityPolicy.FinancialYear(root, financialYear);
+        var start = financialYear == null ? from ?? year.Start : year.Start;
+        var end = financialYear == null ? to ?? year.End : year.End;
         Check(start < end && end <= start.AddYears(5), "Choose a report range up to five years.");
         var q = IciPolicy.Events(a, w, a.Db.Events).Where(e => e.StartsAt >= start && e.StartsAt < end);
-        if (orgId != null) { Check(await a.Visible(w).AnyAsync(o => o.Id == orgId), "Report area outside your scope.", 404); q = q.Where(e => a.Tree(w.TenantId, orgId.Value).Any(o => o.Id == e.OrgId)); }
+        if (orgId != null) { Check(await a.Visible(w).AnyAsync(o => o.Id == orgId), "Report area outside your scope.", 404); q = exactOrg ? q.Where(e => e.OrgId == orgId) : q.Where(e => a.Tree(w.TenantId, orgId.Value).Any(o => o.Id == e.OrgId)); }
         if (portfolio != "") { var type = portfolio == "Executive Leadership" ? "Leadership" : portfolio; q = q.Where(e => e.ActivityType == type || e.ActivityProgram == portfolio); }
         if (search != "") q = q.Where(e => EF.Functions.ILike(e.Title, "%" + search + "%"));
         var requests = await Requests(a, w);
         return new
         {
+            currentFinancialYear = currentYear,
             page,
             pageSize = 30,
             total = await q.CountAsync(),

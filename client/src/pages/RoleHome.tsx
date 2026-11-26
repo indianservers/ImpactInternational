@@ -1,11 +1,13 @@
 import IciWorkspace, {iciRoleNames} from "./IciWorkspace";
 import { lazy, Suspense } from "react";
-import { Link, Navigate } from "react-router-dom";
+import { Link } from "react-router-dom";
+import { ArrowRight, Layers, Wallet } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../api";
 import { ErrorBox, Skeleton, useWorkspace } from "../App";
 import ImpactSetupGuide from "../ImpactSetupGuide";
 import { presidentAnnouncementPermission } from "../navigation";
+import DashboardBanner from "./DashboardBanner";
 const Platform = lazy(() => import("./PlatformAdminDashboard"));
 const Overview = lazy(() => import("./Dashboard"));
 const Member = lazy(() => import("./MemberPortal"));
@@ -19,14 +21,26 @@ export default function RoleHome() {
   if(!d || !w)return null;
   if(d.kind==="platform")return <Suspense fallback={<Skeleton/>}><ImpactSetupGuide/><Platform/></Suspense>;
   if(iciRoleNames.includes(w.role))return <IciWorkspace/>;
-  if(d.kind==="finance")return <Navigate to="/app/finance" replace/>;
-  if(d.kind==="committee")return <><section className="panel"><div className="eyebrow">YOUR AUTHORIZED WORKSPACES</div><h1>{d.title}</h1><p>Current committee memberships and responsibilities.</p></section><div className="gov-club-cards">{d.committees.map((c:any)=><Link className="panel" key={c.id} to={"/app/committees/"+c.id}><h2>{c.name}</h2><p>{c.canManage?"Committee leadership workspace":"Committee member workspace"}</p></Link>)}</div><Link to="/app/my-membership">My membership →</Link></>;
   if(d.kind==="member")return <Suspense fallback={<Skeleton/>}><Member/></Suspense>;
-  return <Suspense fallback={<Skeleton/>}><section className="role-home-context"><b>{d.title}</b><span>{d.scope.name} · {d.role}</span><small>All information below is limited to your active role and assigned branch.</small>
+  const scope = d.scope.name;
+  const finance = d.kind === "finance";
+  const committee = d.kind === "committee";
+  return <Suspense fallback={<Skeleton/>}><div className="platform-dashboard leadership-dashboard">
+    <DashboardBanner title={d.role} role={d.role} description={scope} />
+    <div className="pi-toolbar"><span><i /> Authorized organization: <b>{scope}</b></span>
     {w.permissions.includes(presidentAnnouncementPermission) && <div className="header-actions">
       <Link className="button secondary" to="/app/announcements">Announcements</Link>
       <Link className="button secondary" to="/app/community/review">Review public posts</Link>
       <Link className="button" to="/app/community?compose=activity">Publish activity</Link>
     </div>}
-  </section>{w.permissions.includes("governance.reports")?<Governance/>:<Overview/>}</Suspense>;
+    </div>
+    {finance ? <section className="pi-panel pi-governance">
+      <header><Wallet /><div><h2>Finance workspace</h2></div></header>
+      <div><Link to="/app/finance"><span className="pi-icon"><Wallet size={23} /></span><h3>Open club finance</h3><ArrowRight size={16} /></Link></div>
+    </section> : committee ? <section className="pi-panel pi-governance">
+      <header><Layers /><div><h2>Committee workspaces</h2></div></header>
+      <div>{d.committees.map((c: {id: string; name: string; canManage: boolean}) => <Link key={c.id} to={"/app/committees/"+c.id}><span className="pi-icon"><Layers size={23} /></span><div><h3>{c.name}</h3><p>{c.canManage?"Committee leadership":"Committee membership"}</p></div><ArrowRight size={16} /></Link>)}</div>
+      <div><Link to="/app/my-membership">My membership <ArrowRight size={16} /></Link></div>
+    </section> : w.permissions.includes("governance.reports") ? <Governance /> : <Overview embedded />}
+  </div></Suspense>;
 }

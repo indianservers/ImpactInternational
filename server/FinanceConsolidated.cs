@@ -26,12 +26,14 @@ public static partial class FinanceEndpoints
     static async Task<IResult> Consolidated(FinanceService s, IHostEnvironment env, Guid? orgId=null, string kind="invoices", string search="", string status="", string currency="", string balance="", DateOnly? from=null, DateOnly? to=null, int page=1, string format="json")
     {
         var w=await s.Workspace();var grants=await s.A.Grants(w);var admin=(await s.A.User()).PlatformAdmin;
-        var db=s.Db;var visible=s.A.Visible(w).AsNoTracking();
+        var db=s.Db;
+        var role=await IciPolicy.Role(s.A,w);
+        var visible=(IciPolicy.AssociationMemberReaders.Contains(role) && !admin ? s.A.Tree(w.TenantId,w.OrgId) : s.A.Visible(w)).AsNoTracking();
         Check(orgId==null||await visible.AnyAsync(o=>o.Id==orgId),"Organization outside your scope.",404);
         var branch=orgId==null?visible:visible.Where(o=>s.A.Tree(w.TenantId,orgId.Value).Any(t=>t.Id==o.Id));
         var ids=branch.Select(o=>o.Id);
         var readable=grants.Any(p=>p.StartsWith("finance.")&&p!="finance.self"&&!p.StartsWith("finance.dues."));
-        var entities=await db.FinanceEntitys.AsNoTracking().Where(e=>e.TenantId==w.TenantId&&e.Active&&ids.Contains(e.OrgId)&&(admin||readable&&db.FinanceGrants.Any(g=>g.TenantId==w.TenantId&&g.EntityId==e.Id&&g.UserId==w.UserId&&new[]{"Reader","Billing","Reviewer","Treasurer","Owner"}.Contains(g.Role)))).OrderBy(e=>e.Name).ToListAsync();
+        var entities=await (await s.ReadableEntities(w)).AsNoTracking().Where(e=>ids.Contains(e.OrgId)&&(admin||readable)).OrderBy(e=>e.Name).ToListAsync();
         Check(entities.Count<=100,"Narrow the hierarchy to at most 100 source ledgers.");
         var start=from??new DateOnly(FinanceService.Today.Year,1,1);var end=to??FinanceService.Today;
         Check(start<=end&&end<=start.AddYears(20)&&page>=1&&page<=10000&&search.Length<=150&&status.Length<=40,"Invalid finance filters.");

@@ -122,7 +122,7 @@ public static partial class DuesCenter
                 if (orgId != null)
                 {
                     Check(
-                        await a.Visible(w).AnyAsync(o => o.Id == orgId),
+                        await IciPolicy.FinanceUnits(a,w).AnyAsync(o => o.Id == orgId),
                         "Organization outside your scope.",
                         404
                     );
@@ -307,7 +307,7 @@ public static partial class DuesCenter
                 if (orgId != null)
                 {
                     Check(
-                        await a.Visible(w).AnyAsync(o => o.Id == orgId),
+                        await IciPolicy.FinanceUnits(a,w).AnyAsync(o => o.Id == orgId),
                         "Organization outside your scope.",
                         404
                     );

@@ -14,6 +14,7 @@ public record NetworkingResponseInput(string Status, string Reply = "");
 
 public static class NetworkingEndpoints
 {
+    public const string View = "networking.view";
     public static readonly string[] SuggestedSkills = ["Public speaking", "Sales", "Leadership", "Digital marketing", "Communication", "Training", "Business development", "Finance", "Technology", "Event management", "Mentoring"];
     public static readonly string[] SuggestedInterests = ["Public speaking", "Sales", "Entrepreneurship", "Business networking", "Community service", "Learning", "Mentoring", "Volunteering", "Technology", "Health and wellness", "Arts and culture"];
 
@@ -81,7 +82,7 @@ public static class NetworkingEndpoints
             await tx.CommitAsync(); return Results.Ok(new { p.Version, privacyVersion = p.Privacy.Version });
         });
         api.MapGet("/networking/options", async (Access a) => {
-            var w = await Workspace(a); var q = Visible(a.Db, w.TenantId);
+            var w = await a.Workspace(View); var q = Visible(a.Db, w.TenantId);
             var tags = await a.Db.PersonTags.Where(t => q.Any(p => p.Id == t.PersonId)).Select(t => new { t.Kind, t.Value }).Distinct().ToListAsync();
             return new { skills = tags.Where(t => t.Kind == "Skill").Select(t => t.Value).Concat(SuggestedSkills).Distinct(StringComparer.OrdinalIgnoreCase).Order().Take(300),
                 interests = tags.Where(t => t.Kind == "Interest").Select(t => t.Value).Concat(SuggestedInterests).Distinct(StringComparer.OrdinalIgnoreCase).Order().Take(300),
@@ -93,7 +94,7 @@ public static class NetworkingEndpoints
                 areas = await q.Where(p => p.WorkLocation != "").Select(p => p.WorkLocation).Distinct().OrderBy(x => x).Take(300).ToListAsync() };
         });
         api.MapGet("/networking/people", async (MembershipService s, string search = "", string skill = "", string interest = "", string industry = "", string city = "", string area = "", int page = 1, string sort = "matches", string category = "", string subcategory = "", string tag = "") => {
-            var w = await Workspace(s.Access); Check(new[] { search, skill, interest, industry, city, area, tag }.All(v => v.Length <= 100) && new[] { category, subcategory }.All(v => v.Length <= 200) && page is >= 1 and <= 10000 && sort is "matches" or "name", "Invalid networking filters.");
+            var w = await s.Access.Workspace(View); Check(new[] { search, skill, interest, industry, city, area, tag }.All(v => v.Length <= 100) && new[] { category, subcategory }.All(v => v.Length <= 200) && page is >= 1 and <= 10000 && sort is "matches" or "name", "Invalid networking filters.");
             var own = await s.People.SingleOrDefaultAsync(p => p.UserId == w.UserId);
             var ownSkills = own?.Tags.Where(t => t.Kind == "Skill").Select(t => t.Value.ToLower()).ToArray() ?? [];
             var ownInterests = own?.Tags.Where(t => t.Kind == "Interest").Select(t => t.Value.ToLower()).ToArray() ?? [];
@@ -117,7 +118,7 @@ public static class NetworkingEndpoints
             return new { total = await q.CountAsync(), page, pageSize = 24, items = await ordered.Skip((page - 1) * 24).Take(24).ToListAsync() };
         });
         api.MapGet("/networking/people/{id:guid}", async (Guid id, MembershipService s) => {
-            var w = await Workspace(s.Access); Check(await Visible(s.Db, w.TenantId).AnyAsync(p => p.Id == id), "Networking profile is unavailable.", 404);
+            var w = await s.Access.Workspace(View); Check(await Visible(s.Db, w.TenantId).AnyAsync(p => p.Id == id), "Networking profile is unavailable.", 404);
             var p = await s.People.SingleAsync(p => p.Id == id); var clubs = await Active(s.Db, w.TenantId).Where(m => m.PersonId == id).Select(m => new { m.Club.Name }).Distinct().ToListAsync();
             return new { p.Id, name = p.DisplayName, p.Company, p.Designation, p.Industry, p.Profession, p.BusinessCategory, p.BusinessSubcategory, p.BusinessDescription,
                 businessTags = p.Tags.Where(t => t.Kind == "Business").Select(t => t.Value).ToArray(), p.WorkLocation, p.Website, p.Networking,
@@ -129,7 +130,7 @@ public static class NetworkingEndpoints
                 canRequest = p.UserId != null && p.UserId != w.UserId && p.Privacy.AllowContactRequests };
         });
         api.MapGet("/networking/people/{id:guid}/photo", async (Guid id, Access a) => {
-            var w = await Workspace(a);
+            var w = await a.Workspace(View);
             var photo = await Visible(a.Db, w.TenantId).Where(p => p.Id == id && p.Privacy.PhotoVisible && p.Photo != null)
                 .Select(p => new { p.Photo, p.PhotoType }).SingleOrDefaultAsync();
             Check(photo != null, "Photograph is unavailable.", 404);

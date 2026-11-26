@@ -182,12 +182,7 @@ public static partial class FinanceEndpoints
             async (FinanceService s) =>
             {
                 var w = await s.Workspace();
-                var platformAdmin = (await s.A.User()).PlatformAdmin;
-                return await s
-                    .Db.FinanceEntitys.Where(e =>
-                        e.TenantId == w.TenantId
-                        && (platformAdmin || s.Db.FinanceGrants.Any(g => g.EntityId == e.Id && g.UserId == w.UserId))
-                    )
+                return await (await s.ReadableEntities(w))
                     .OrderBy(e => e.Name)
                     .Take(100)
                     .ToListAsync();

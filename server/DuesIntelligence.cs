@@ -39,7 +39,7 @@ public static partial class DuesCenter
         if (orgId != null)
         {
             Check(
-                await a.Visible(w).AnyAsync(o => o.Id == orgId),
+                await IciPolicy.FinanceUnits(a,w).AnyAsync(o => o.Id == orgId),
                 "Organization is outside your scope.",
                 404
             );
@@ -308,7 +308,7 @@ public static partial class DuesCenter
         )
             memberDistribution.Add(row);
         var authorizedMembers = db.Memberships.Where(m =>
-            m.TenantId == w.TenantId && a.Visible(w).Any(o => o.Id == m.ClubId)
+            m.TenantId == w.TenantId && IciPolicy.FinanceUnits(a,w).Any(o => o.Id == m.ClubId)
         );
         if (orgId != null)
             authorizedMembers = authorizedMembers.Where(m =>

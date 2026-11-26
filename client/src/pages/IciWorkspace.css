@@ -1,6 +1,61 @@
 .ici-workspace {
   min-width: 0;
 }
+.leadership-dashboard .leadership-toolbar,
+.leadership-dashboard .leadership-toolbar > div {
+  flex-wrap: wrap;
+}
+.leadership-dashboard .leadership-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr));
+}
+.leadership-dashboard button.pi-kpi,
+.leadership-dashboard .leadership-workspaces button {
+  background: var(--pi-surface);
+  color: var(--pi-ink);
+  text-align: left;
+  height: auto;
+  white-space: normal;
+}
+.leadership-kpi-label {
+  display: block;
+  font-weight: 650;
+}
+.leadership-dashboard .ici-tabs {
+  margin: 0;
+}
+.leadership-dashboard .ici-tabs button[aria-pressed="true"] {
+  background: #eee7ff;
+  color: #493787;
+  border: 1px solid #9a75ea;
+}
+.leadership-dashboard .leadership-workspaces button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid var(--pi-line);
+  border-radius: 0;
+  padding: 10px 0;
+  box-shadow: none;
+}
+.leadership-dashboard .leadership-workspaces button:last-child {
+  border-bottom: 0;
+}
+.leadership-dashboard button:focus-visible {
+  outline: 3px solid #c99d3d;
+  outline-offset: 2px;
+}
+.leadership-distribution {
+  padding: 18px;
+}
+.leadership-dashboard .leadership-content > .panel {
+  border: 1px solid var(--pi-line);
+  border-radius: 12px;
+  background: var(--pi-surface);
+  box-shadow: 0 3px 5px #16213d09;
+}
 .ici-tabs {
   display: flex;
   gap: 8px;

@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import { api } from "../api";
 import { PageHeader, Skeleton, ErrorBox, useWorkspace } from "../App";
-export default function Dashboard() {
+export default function Dashboard({ embedded = false }: { embedded?: boolean }) {
   const { w, me } = useWorkspace();
   const q = useQuery({
     queryKey: ["dashboard", w?.id],
@@ -20,7 +20,7 @@ export default function Dashboard() {
   });
   return (
     <>
-      <PageHeader
+      {!embedded && <><PageHeader
         eyebrow="IMPACT INTERNATIONAL AT A GLANCE"
         title={q.data?.dashboard?.title || "Your workspace overview"}
         description={"Membership, clubs, and service in your authorized scope: " + w?.organization}
@@ -53,12 +53,12 @@ export default function Dashboard() {
           <img src="/brand/impact-logo.webp" alt="Impact International" width="170" height="170" />
           <span className="art-circle" />
         </div>
-      </section>
+      </section></>}
       <ErrorBox error={q.error} />
       {q.isPending ? (
         <Skeleton />
       ) : (
-        <div className="stats-grid">
+        <div className={embedded ? "pi-kpis leadership-kpis" : "stats-grid"}>
           {[
             [
               Network,
@@ -79,7 +79,10 @@ export default function Dashboard() {
               "Organizations awaiting review",
             ],
           ].map(([I, title, value, desc]: any) => (
-            <article className="stat-card" key={title}>
+            embedded ? <article className="pi-kpi" key={title}>
+              <span className="pi-icon"><I size={23} /></span>
+              <div><h2>{title}</h2><strong>{value ?? "—"}</strong><small>{desc}</small></div>
+            </article> : <article className="stat-card" key={title}>
               <div className="stat-title">
                 {title}
                 <span>
@@ -92,7 +95,7 @@ export default function Dashboard() {
           ))}
         </div>
       )}
-      <div className="dashboard-grid">
+      <div className={embedded ? "dashboard-grid leadership-content" : "dashboard-grid"}>
         <section className="panel">
           <div className="section-heading">
             <div>

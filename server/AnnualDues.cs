@@ -87,7 +87,7 @@ public static class AnnualDues
 
     private static IQueryable<Membership> Members(Access access, Assignment workspace)
     {
-        var orgs = access.VisibleIds(workspace);
+        var orgs = IciPolicy.FinanceUnits(access, workspace).Select(o => o.Id);
         return access.Db.Memberships.Where(m => m.TenantId == workspace.TenantId && orgs.Contains(m.ClubId));
     }
 
@@ -106,7 +106,7 @@ public static class AnnualDues
             var firstReportYear = earliest.HasValue
                 ? Math.Max(1901, Math.Min(end.Year - 1, CycleEnd(settings, DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(earliest.Value, India).DateTime)).Year))
                 : end.Year;
-            var visible = access.Visible(workspace);
+            var visible = IciPolicy.FinanceUnits(access, workspace);
             var organizations = await access.Db.Orgs.Where(o => o.TenantId == workspace.TenantId
                     && (visible.Any(v => v.Id == o.Id) || visible.Any(v => v.Id == workspace.OrgId && v.ParentId == o.Id)))
                 .Where(o => access.Db.Levels.Any(l => l.Id == o.LevelId && (l.Name == "Region" || l.Name == "Club")))
@@ -266,7 +266,7 @@ public static class AnnualDues
         if (regionId.HasValue)
         {
             var region = access.Tree(workspace.TenantId, regionId.Value);
-            var visible = access.Visible(workspace);
+            var visible = IciPolicy.FinanceUnits(access, workspace);
             Check(await db.Orgs.AnyAsync(o => o.TenantId == workspace.TenantId && o.Id == regionId
                 && db.Levels.Any(l => l.Id == o.LevelId && l.Name == "Region")
                 && (visible.Any(v => v.Id == o.Id) || region.Any(v => v.Id == workspace.OrgId))),
@@ -275,7 +275,7 @@ public static class AnnualDues
         }
         if (clubId.HasValue)
         {
-            Check(await access.Visible(workspace).AnyAsync(o => o.Id == clubId && db.Levels.Any(l => l.Id == o.LevelId && l.IsClub)), "Club outside your scope.", 404);
+            Check(await IciPolicy.FinanceUnits(access, workspace).AnyAsync(o => o.Id == clubId && db.Levels.Any(l => l.Id == o.LevelId && l.IsClub)), "Club outside your scope.", 404);
             members = members.Where(m => m.ClubId == clubId);
         }
         var rows = from member in members

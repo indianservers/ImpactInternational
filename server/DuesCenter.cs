@@ -53,7 +53,7 @@ public static partial class DuesCenter
     ];
     static IQueryable<FinanceInvoice> Invoices(Db db, Access a, Assignment w) => db.FinanceInvoices.Where(i =>
         i.TenantId == w.TenantId && i.State == "Issued" && i.MembershipId != null && Purposes.Contains(i.Purpose)
-        && db.Memberships.Any(m => m.Id == i.MembershipId && m.TenantId == w.TenantId && a.Visible(w).Any(o => o.Id == m.ClubId)));
+        && db.Memberships.Any(m => m.Id == i.MembershipId && m.TenantId == w.TenantId && IciPolicy.FinanceUnits(a, w).Any(o => o.Id == m.ClubId)));
     static async Task<Assignment> Workspace(Access a, CommunicationService comm, string permission)
     {
         var w = await a.Workspace(permission);
@@ -67,9 +67,9 @@ public static partial class DuesCenter
         {
             var w = await Workspace(a, comm, View);
             return new { collectionMethods = CollectionMethods, mockData = env.IsDevelopment() && a.Db.Database.GetDbConnection().Database.StartsWith("clubs_impact_dues_upgrade_"), reports = Reports.Select(r => new { id = r[0], name = r[1] }),
-                organizations = await a.Visible(w).Where(o => o.Status == "Active").OrderBy(o => o.Name)
+                organizations = await IciPolicy.FinanceUnits(a, w).Where(o => o.Status == "Active").OrderBy(o => o.Name)
                     .Select(o => new { o.Id, o.Name, o.ParentId, type = a.Db.Levels.Where(l => l.Id == o.LevelId).Select(l => l.Name).First() }).ToListAsync(),
-                plans = await a.Db.DuesPlans.Where(p=>p.TenantId==w.TenantId && a.Visible(w).Any(o=>o.Id==p.BillingOrgId)).OrderBy(p=>p.Name).Take(500).Select(p=>new {p.Id,p.Name,p.EntityId,p.BillingOrgId,p.CategoryId,p.Purpose,p.Months,p.GraceDays,p.EffectiveFrom,p.EffectiveTo,p.Prorate,p.Once,p.Version,currency=a.Db.FinanceEntitys.Where(e=>e.Id==p.EntityId).Select(e=>e.Currency).First()}).ToListAsync(),
+                plans = await a.Db.DuesPlans.Where(p=>p.TenantId==w.TenantId && IciPolicy.FinanceUnits(a, w).Any(o=>o.Id==p.BillingOrgId)).OrderBy(p=>p.Name).Take(500).Select(p=>new {p.Id,p.Name,p.EntityId,p.BillingOrgId,p.CategoryId,p.Purpose,p.Months,p.GraceDays,p.EffectiveFrom,p.EffectiveTo,p.Prorate,p.Once,p.Version,currency=a.Db.FinanceEntitys.Where(e=>e.Id==p.EntityId).Select(e=>e.Currency).First()}).ToListAsync(),
                 canGenerate = (await a.Grants(w)).Contains("finance.manage"), canPost = (await a.Grants(w)).Contains("finance.post"),
                 canCollect = (await a.Grants(w)).Contains(Collect), canReview = (await a.Grants(w)).Contains("finance.reconcile") };
         });
@@ -77,7 +77,7 @@ public static partial class DuesCenter
         {
             var w = await Workspace(a, comm, Collect);
             var q = Invoices(a.Db, a, w).Where(i => i.Total > i.Paid + i.Credited);
-            if(orgId!=null){Check(await a.Visible(w).AnyAsync(o=>o.Id==orgId),"Organization outside your scope.",404);q=q.Where(i=>a.Db.Memberships.Any(m=>m.Id==i.MembershipId&&a.Tree(w.TenantId,orgId.Value).Any(o=>o.Id==m.ClubId)));}
+            if(orgId!=null){Check(await IciPolicy.FinanceUnits(a,w).AnyAsync(o=>o.Id==orgId),"Organization outside your scope.",404);q=q.Where(i=>a.Db.Memberships.Any(m=>m.Id==i.MembershipId&&a.Tree(w.TenantId,orgId.Value).Any(o=>o.Id==m.ClubId)));}
             if (clubId != null) q = q.Where(i => a.Db.Memberships.Any(m => m.Id == i.MembershipId && m.ClubId == clubId));
             if (!string.IsNullOrWhiteSpace(search)) q = q.Where(i => EF.Functions.ILike(i.Customer, "%" + search + "%") || EF.Functions.ILike(i.Number, "%" + search + "%"));
             return new { total = await q.CountAsync(), items = await q.OrderBy(i => i.DueOn).ThenBy(i => i.Id).Skip((Math.Clamp(page, 1, 10000) - 1) * 50).Take(50)

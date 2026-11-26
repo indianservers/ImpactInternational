@@ -29,6 +29,16 @@ public static class IciPolicy
     public static bool PortfolioRequired(string role) => role is "National Director" or "National Coordinator" or "Regional Director";
     public static readonly string[] AssociationMemberReaders = ["National President", "National Secretary", "National Treasurer"];
     public static bool CanReadAllActivityReports(string role) => AssociationMemberReaders.Contains(role);
+    public static bool OwnUnitActivityReports(string role) => role is "Club President" or "Regional President";
+    public static bool LeadershipFinance(string role) => AssociationMemberReaders.Contains(role) || OwnUnitActivityReports(role);
+    public static IQueryable<Org> FinanceUnits(Access a, Assignment w)
+    {
+        var nationalOffice = a.Db.Roles.Where(r => r.Id == w.RoleId && r.TenantId == w.TenantId && AssociationMemberReaders.Contains(r.Name));
+        var visible = a.Visible(w);
+        var branch = a.Tree(w.TenantId, w.OrgId);
+        return a.Db.Orgs.Where(o => o.TenantId == w.TenantId &&
+            (visible.Any(v => v.Id == o.Id) || nationalOffice.Any() && branch.Any(v => v.Id == o.Id)));
+    }
     public static bool OwnBank(string role) => role is "Club President" or "Regional President";
     public static Task<string> Role(Access a, Assignment w) => a.Db.Roles.Where(r => r.Id == w.RoleId && r.TenantId == w.TenantId).Select(r => r.Name).SingleAsync();
     public static async Task<bool> Administrator(Access a, Assignment w) => (await a.User()).PlatformAdmin || (await Role(a, w)) is "Association Super Admin" or "Main Admin";
@@ -46,6 +56,7 @@ public static class IciPolicy
         if (role is "Executive Board") p.AddRange(["members.view", "members.personal.view", "members.contacts.view", "directory.view"]);
         if (role is "National President" or "Executive Board") p.AddRange(["leadership.view", "members.transfer.approve", "ici.submit", "ici.review", "ici.team"]);
         if (IciWorkflow.CanSubmitActivityReport(role)) p.Add("ici.submit");
+        if (LeadershipFinance(role)) p.AddRange(["finance.view", DuesCenter.View]);
         return p.Distinct().ToArray();
     }
     public static async Task Configure(Db db)

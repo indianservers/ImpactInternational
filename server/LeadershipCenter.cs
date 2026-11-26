@@ -19,6 +19,7 @@ public static class LeadershipCenter
     {
         api.MapGet("/leadership/center",Summary);
         api.MapGet("/leadership/people",Directory);
+        api.MapGet("/leadership/directory-statistics", DirectoryStatistics);
         api.MapGet("/leadership/people/{id:guid}",async(Guid id,MembershipService members)=>{
             var s=await Scoped(members.Access,null);var db=members.Db;Check(await People(db,s).AnyAsync(p=>p.Id==id),"Person outside authorized scope.",404);
             var p=await members.People.SingleAsync(p=>p.Id==id);var own=p.UserId==s.Workspace.UserId;var personal=s.Grants.Contains("members.personal.view");
@@ -73,6 +74,31 @@ public static class LeadershipCenter
         var teamOrgIds=root==null?Array.Empty<Guid>():s.Units.Where(o=>o.Id==root.Id||o.ParentId==root.Id).Take(40).Select(o=>o.Id).ToArray();var branchTeam=await Rows(baseQuery.Where(p=>teamOrgIds.Contains(p.OrgId)&&GovernanceService.Current(db).Any(c=>c.Id==p.Id)).OrderBy(p=>p.OrgId),db,s).Take(120).ToListAsync();
         var upcoming=await Rows(baseQuery.Where(p=>GovernanceService.Current(db).Any(c=>c.Id==p.Id)&&p.EndsAt<now.AddDays(90)).OrderBy(p=>p.EndsAt),db,s).Take(100).ToListAsync();
         return Results.Ok(new{summary=totals,total,page,size=20,items=await Rows(filtered.OrderByDescending(p=>p.StartsAt).ThenBy(p=>p.Id).Skip((page-1)*20).Take(20),db,s).ToListAsync(),vacancies=new{total=vacancyRows.Count,items=vacancyRows.Skip((page-1)*20).Take(20)},succession=allSuccession.Take(100),upcoming,teams,branchTeam,trend,distribution,recent,committees,committeeParticipation,positions,rootId=root?.Id,units=s.Units.Select(o=>new{o.Id,o.ParentId,o.LevelId,o.Name,o.Code,o.Country,o.State,o.Status,level=levels[o.LevelId],children=s.Units.Count(c=>c.ParentId==o.Id),current=current.Count(p=>p.OrgId==o.Id)}),capabilities=new{manage=s.Grants.Contains("leadership.manage"),remind=s.Grants.Contains("leadership.manage")&&s.Grants.Contains("communications.send"),contacts=s.Grants.Contains("members.contacts.view"),members=s.Grants.Contains("members.view"),committees=s.Grants.Contains("committees.view"),export=s.Grants.Contains("members.export")||s.Grants.Contains("governance.reports"),configure=s.Grants.Contains("governance.configure")},meta=new{from=start,to=end,asOf=now,elapsedMs=watch.ElapsedMilliseconds,definition="Current coverage uses configured active mandatory offices and effective appointments, including organization and membership eligibility. Counts are scoped. Appointment comparisons count creation dates; charts show recorded term starts and ends, not completed transitions. Vacancy age is unknown without a recorded prior term end. Approved future appointments and unapproved proposals remain distinct."}});
+    }
+    static async Task<IResult> DirectoryStatistics(Access a, Guid? orgId = null, int? financialYear = null)
+    {
+        var s = await Scoped(a, orgId);
+        var db = a.Db;
+        var tenant = s.Workspace.TenantId;
+        var root = await db.Orgs.SingleAsync(o => o.TenantId == tenant && o.ParentId == null);
+        var currentYear = TimeZoneInfo.ConvertTime(ActivityPolicy.FinancialYear(root).Start, TimeZoneInfo.FindSystemTimeZoneById(root.TimeZone)).Year;
+        Check(financialYear == null || financialYear >= 1900 && financialYear <= currentYear, "Choose a valid financial year.");
+        var year = ActivityPolicy.FinancialYear(root, financialYear);
+        var groups = await db.Levels.Where(l => l.TenantId == tenant)
+            .Select(l => new { l.Name, count = db.Orgs.Count(o => o.TenantId == tenant && s.Ids.Contains(o.Id) && o.LevelId == l.Id && o.Status == "Active") }).ToListAsync();
+        var activity = IciPolicy.Events(a, s.Workspace, db.Events).Where(e => s.Ids.Contains(e.OrgId) && e.StartsAt >= year.Start && e.StartsAt < year.End);
+        var categories = await activity.GroupBy(e => e.ActivityType).Select(g => new { name = g.Key, count = g.Count() }).OrderByDescending(g => g.count).ToListAsync();
+        int? members = null;
+        object? fund = null;
+        if (s.Grants.Contains("members.view"))
+        {
+            var now = DateTimeOffset.UtcNow;
+            var active = db.Memberships.Where(m => m.TenantId == tenant && s.Ids.Contains(m.ClubId) && m.Status == "Active" && (m.EndsAt == null || m.EndsAt > now));
+            members = await active.Select(m => m.PersonId).Distinct().CountAsync();
+            var choices = await active.GroupBy(m => m.BenevolentFund).Select(g => new { value = g.Key, count = g.Count() }).ToListAsync();
+            fund = new { yes = choices.FirstOrDefault(x => x.value == true)?.count ?? 0, no = choices.FirstOrDefault(x => x.value == false)?.count ?? 0, unrecorded = choices.FirstOrDefault(x => x.value == null)?.count ?? 0 };
+        }
+        return Results.Ok(new { currentYear, financialYear = financialYear ?? currentYear, units = groups, members, fund, activities = categories.Sum(x => x.count), categories });
     }
     static async Task<IResult> Directory(Access a,Guid? orgId=null,string? search=null,Guid? positionId=null,string? membershipStatus=null,string sort="name",int page=1,Guid? termId=null)
     {
