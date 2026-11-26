@@ -132,6 +132,7 @@ const CertifiedPeople = lazy(() => import("./pages/CertifiedPeople"));
 const MyCertifications = lazy(() => import("./pages/CertifiedPeople").then(m=>({default:m.MyCertifications})));
 const Certifications = lazy(() => import("./pages/Certifications"));
 const Communications = lazy(() => import("./pages/Communications"));
+const PresidentAnnouncements = lazy(() => import("./pages/PresidentAnnouncements"));
 const Events = lazy(() => import("./pages/Events"));
 const EventWizard = lazy(() =>
   import("./pages/Events").then((m) => ({ default: m.EventWizard })),
@@ -670,6 +671,7 @@ export default function App() {
           <Route path="my-certifications" element={<MyCertifications />} />
           <Route path="certifications" element={<Certifications />} />
           <Route path="communications/*" element={<Communications />} />
+          <Route path="announcements" element={<PresidentAnnouncements />} />
           <Route path="events" element={<Events />} />
           <Route path="events/new" element={<EventWizard />} />
           <Route path="events/:id" element={<EventWorkspace />} />

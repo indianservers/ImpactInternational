@@ -9,6 +9,7 @@ public record MemberMessageInput(Guid OrgId, string Title, string Body, Guid Req
 
 public static class LeaderCommunications
 {
+    public const string MemberAnnouncements = "communications.member-announcements";
     public static readonly Dictionary<string, string> PresidentLevels = new()
     {
         ["International President"] = "International", ["National President"] = "National",
@@ -91,12 +92,26 @@ public static class LeaderCommunications
         s.Members(w).Where(m => m.Club.Status == "Active" && m.Status == "Active" && (m.EndsAt == null || m.EndsAt > DateTimeOffset.UtcNow)
             && s.A.Tree(w.TenantId, org).Any(o => o.Id == m.ClubId));
 
+    private static async Task<Dictionary<Guid, string>> InAppEligibility(Db db, Guid tenant, IEnumerable<Guid?> accountIds)
+    {
+        var ids = accountIds.OfType<Guid>().Distinct().ToArray();
+        var verified = (await db.Users.Where(u => ids.Contains(u.Id) && u.Verified).Select(u => u.Id).ToListAsync()).ToHashSet();
+        var optedOut = (await db.CommunicationPreferences.Where(p => ids.Contains(p.UserId) && p.Channel == "InApp" && !p.Transactional)
+            .Select(p => p.UserId).ToListAsync()).ToHashSet();
+        var suppressed = (await db.CommunicationSuppressions.Where(p => p.TenantId == tenant && p.Channel == "InApp")
+            .Select(p => p.AddressHash).ToListAsync()).ToHashSet();
+        return ids.ToDictionary(id => id, id => suppressed.Contains(Hash(id.ToString()))
+            ? "Suppressed"
+            : verified.Contains(id) && !optedOut.Contains(id) ? "" : "Consent or contact unavailable");
+    }
+
     public static void MapLeaderCommunications(this RouteGroupBuilder root)
     {
         var api = root.MapGroup("/communications");
         api.MapGet("/member-messages", async (CommunicationService s) =>
         {
-            var w = await s.A.Workspace("communications.send");
+            var w = await s.A.WorkspaceAny("communications.send", MemberAnnouncements);
+            await CheckAssignment(s, w);
             await s.Scope(w, w.OrgId);
             return await s.Db.CommunicationBroadcasts.Where(b => b.TenantId == w.TenantId && b.Kind == "Announcement"
                     && b.Channel == "InApp" && s.A.Visible(w).Any(o => o.Id == b.OrgId))
@@ -110,21 +125,19 @@ public static class LeaderCommunications
         });
         api.MapGet("/member-scope", async (CommunicationService s, Guid? orgId = null) =>
         {
-            var w = await s.A.Workspace("communications.view");
+            var w = await s.A.WorkspaceAny("communications.view", MemberAnnouncements);
             await CheckAssignment(s, w);
             var id = orgId ?? w.OrgId;
+            var grants = await s.A.Grants(w);
+            Check(grants.Contains("communications.view") || id == w.OrgId, "Choose your assigned unit.", 403);
             await s.Scope(w, id);
             var org = await s.Db.Orgs.SingleAsync(o => o.Id == id);
             var type = await s.Db.Levels.Where(l => l.Id == org.LevelId).Select(l => l.Name).SingleAsync();
             var ids = Recipients(s, w, id).Select(m => m.PersonId).Distinct();
             var members = await s.Db.Persons.Where(p => ids.Contains(p.Id)).Select(p => new { p.Id, p.UserId }).ToListAsync();
-            var users = members.Where(p => p.UserId != null).Select(p => p.UserId!.Value).Distinct().ToArray();
-            var linked = await s.Db.Users.Where(u => users.Contains(u.Id) && u.Verified).Select(u => u.Id).ToListAsync();
-            var optedOut = await s.Db.CommunicationPreferences.Where(p => linked.Contains(p.UserId) && p.Channel == "InApp" && !p.Transactional).Select(p => p.UserId).ToListAsync();
-            var suppressed = await s.Db.CommunicationSuppressions.Where(p => p.TenantId == w.TenantId && p.Channel == "InApp").Select(p => p.AddressHash).ToListAsync();
-            var reachable = members.Count(p => p.UserId != null && linked.Contains(p.UserId.Value)
-                && !optedOut.Contains(p.UserId.Value) && !suppressed.Contains(Hash(p.UserId.Value.ToString().ToLowerInvariant())));
-            var canSend = (await s.A.Grants(w)).Contains("communications.send");
+            var eligibility = await InAppEligibility(s.Db, w.TenantId, members.Select(p => p.UserId));
+            var reachable = members.Count(p => p.UserId is Guid userId && eligibility[userId] == "");
+            var canSend = grants.Contains("communications.send") || grants.Contains(MemberAnnouncements);
             return new { org.Id, org.Name, type, totalMembers = members.Count, linkedMembers = members.Count(p => p.UserId != null),
                 reachableMembers = reachable, unlinkedMembers = members.Count(p => p.UserId == null),
                 clubs = await s.A.Tree(w.TenantId, id).CountAsync(o => s.Db.Levels.Any(l => l.Id == o.LevelId && l.IsClub)),
@@ -133,9 +146,10 @@ public static class LeaderCommunications
         });
         api.MapPost("/member-messages", async (MemberMessageInput input, CommunicationService s) =>
         {
-            var w = await s.A.Workspace("communications.send");
+            var w = await s.A.WorkspaceAny("communications.send", MemberAnnouncements);
             await using var tx = await s.A.Mutation(w);
             await CheckAssignment(s, w);
+            Check((await s.A.Grants(w)).Contains("communications.send") || input.OrgId == w.OrgId, "Send announcements from your assigned unit.", 403);
             await s.Scope(w, input.OrgId);
             Check(input.RequestKey != Guid.Empty, "A unique send request is required.");
             Check(!string.IsNullOrWhiteSpace(input.Title) && !string.IsNullOrWhiteSpace(input.Body), "Enter a title and message.");
@@ -153,6 +167,7 @@ public static class LeaderCommunications
                 .Select(m => new { m.PersonId, m.Number, Club = m.Club.Name, m.Person.UserId, m.Person.DisplayName }).ToListAsync();
             var recipients = memberships.DistinctBy(m => m.PersonId).ToArray();
             Check(recipients.Length > 0, "No active members belong to this scope.");
+            var eligibility = await InAppEligibility(s.Db, w.TenantId, recipients.Select(p => p.UserId));
             var b = new CommunicationBroadcast { Id = id, TenantId = w.TenantId, OrgId = input.OrgId, CreatorId = w.UserId,
                 Kind = "Announcement", Purpose = "Transactional", Channel = "InApp", Title = input.Title.Trim(), Subject = input.Title.Trim(),
                 Body = input.Body.Trim(), Rules = GovernanceService.Pack(new AudienceRule(input.OrgId)),
@@ -162,12 +177,12 @@ public static class LeaderCommunications
             var delivered = 0;
             foreach (var person in recipients)
             {
-                var contact = await s.Contact(w.TenantId, person.UserId, "InApp", "Transactional");
+                var exclusion = person.UserId is Guid userId ? eligibility[userId] : "No linked account";
                 var recipient = new CommunicationRecipient { TenantId = w.TenantId, BroadcastId = b.Id, PersonId = person.PersonId,
                     UserId = person.UserId, Name = person.DisplayName, Club = person.Club, MemberNumber = person.Number,
-                    QueuedCycle = 1, Exclusion = contact.Allowed ? "" : contact.Reason };
+                    QueuedCycle = 1, Exclusion = exclusion };
                 s.Db.CommunicationRecipients.Add(recipient);
-                if (!contact.Allowed) continue;
+                if (exclusion != "") continue;
                 delivered++;
                 s.Db.CommunicationMessages.Add(new CommunicationMessage { TenantId = w.TenantId, OrgId = input.OrgId,
                     BroadcastId = b.Id, SenderId = w.UserId, PersonId = person.PersonId, Subject = b.Title,

@@ -65,6 +65,7 @@ public class Access(Db db, IHttpContextAccessor ctx)
         "events.configure",
         "communications.view",
         "communications.send",
+        LeaderCommunications.MemberAnnouncements,
         "communications.manage",
         "communications.inbox",
         "communications.reports",
@@ -162,6 +163,8 @@ public class Access(Db db, IHttpContextAccessor ctx)
         var role=await db.Roles.Where(r=>r.Id==w.RoleId&&r.TenantId==w.TenantId).Select(r=>r.Name).SingleOrDefaultAsync() ?? "";
         var grants=IciPolicy.IsRole(role)?IciPolicy.Permissions(role):await db.RolePermissions.Where(x=>x.RoleId==w.RoleId).Select(x=>x.PermissionId).ToArrayAsync();
         if(role is not "Association Super Admin" and not "Main Admin")grants=grants.Where(p=>!p.StartsWith("communications.")).ToArray();
+        if (LeaderCommunications.PresidentLevels.ContainsKey(role))
+            grants = [.. grants, LeaderCommunications.MemberAnnouncements];
         if(!IciPolicy.IsRole(role)&&LeaderCommunications.PresidentLevels.ContainsKey(role))grants=grants.Concat(new[]{"members.approve","members.view","directory.view","leadership.view","governance.approve"}).Distinct().ToArray();
         var disabled=await db.TenantBrandings.Where(b=>b.TenantId==w.TenantId).Select(b=>b.DisabledFeatures).SingleOrDefaultAsync();
         if(disabled==null||disabled=="[]")return grants;

@@ -28,7 +28,7 @@ assert DB.startswith('clubs_ici_roles_qa_')
 support.sql("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname='"+DB+"' AND pid<>pg_backend_pid()",'postgres')
 for command in [[str(pathlib.Path('.infra/pgsql/bin/dropdb.exe').resolve()),'-h','127.0.0.1','-p','55432','-U','clubs','--if-exists',DB],[str(pathlib.Path('.infra/pgsql/bin/createdb.exe').resolve()),'-h','127.0.0.1','-p','55432','-U','clubs','-T','clubs_four_level_qa_20261116',DB]]:subprocess.run(command,check=True,capture_output=True)
 migrationEnv={**os.environ,'ASPNETCORE_ENVIRONMENT':'Development','ConnectionStrings__Database':'Host=127.0.0.1;Port=55432;Database='+DB+';Username=clubs'}
-subprocess.run(['dotnet',ASSEMBLY,'--migrate'],env=migrationEnv,check=True,capture_output=True)
+subprocess.run(['dotnet',os.environ.get('CLUBS_TEST_MIGRATION_ASSEMBLY',ASSEMBLY),'--migrate'],env=migrationEnv,check=True)
 
 sql('''UPDATE "CommunicationAccounts" SET "Enabled"=false;
 UPDATE "Mails" SET "DeadLetter"=true WHERE "SentAt" IS NULL;
@@ -68,7 +68,9 @@ INSERT INTO "Assignments" ("Id","TenantId","UserId","OrgId","RoleId","IciPortfol
  ob=appoint('office','Office Bearers',nat,regions=[r2]);ns=appoint('secretary','National Secretary',nat,regions=[r1])
  rp2=appoint('rp2','Regional President',r2)
  for label,client in {'club':cp,'region':rp,'national':np,**actors}.items():
-  context=good(client,'/ici/context');check(label+' workspace loads with communications denied',len(context['definitions'])==11 and client.req('/communications/member-scope')[0]==403)
+  context=good(client,'/ici/context');check(label+' workspace loads with scoped president announcements',
+   len(context['definitions'])==11 and client.req('/communications/member-scope')[0]==(200 if context['role'] in ['Club President','Regional President','National President'] else 403)
+   and client.req('/communications/capabilities')[0]==403)
  for label,client in [('NVP',nvp),('Office Bearer',ob),('Secretary',ns)]:
   expected=r2 if client is ob else r1
   units=good(client,'/ici/context')['units']
@@ -171,6 +173,20 @@ INSERT INTO "Assignments" ("Id","TenantId","UserId","OrgId","RoleId","IciPortfol
  def action(client,row,act,comment='QA independently reviewed'):
   return good(client,'/ici/requests/'+row['id']+'/actions','POST',{'action':act,'version':row['version'],'comment':comment})
  def current(client,row):return good(client,'/ici/requests/'+row['id'])['request']
+ for label,client,owner in [('Club President',cp,c1),('Regional President',rp,r1),
+                           ('National Coordinator',nc,nat),('National Director',nd,nat),
+                           ('National Vice President',nvp,r1),('National Secretary',ns,r1),
+                           ('National Treasurer',nt,nat)]:
+  report=action(client,request(client,'EventReport',owner),'Submit')
+  check(label+' can submit a standalone activity report',report['status']=='Submitted')
+ draft_report=request(rp2,'EventReport',r2)
+ for reader in [np,ns,nt]:
+  check('National report readers can list submitted reports',good(reader,'/ici/context')['canReadAllActivityReports'])
+ check('Secretary and Treasurer cannot open another user’s draft',all(reader.req('/ici/requests/'+draft_report['id'])[0]==404 for reader in [ns,nt]))
+ submitted_report=action(rp2,draft_report,'Submit')
+ for reader in [np,ns,nt]:
+  check('National report readers can open submitted reports',current(reader,submitted_report)['id']==submitted_report['id'])
+ check('National President cannot submit a new activity report','EventReport' not in good(np,'/ici/context')['submitKinds'])
  aid=request(cp,'FinancialAid',eventId=training['id'],amount=5000);aid=action(cp,aid,'Submit')
  check('Treasurer sees submitted financial aid and its event only',aid['id'] in {r['id'] for r in good(nt,'/ici/requests')['items']} and training['id'] in {r['id'] for r in good(nt,'/ici/reports')['items']} and business['id'] not in {r['id'] for r in good(nt,'/ici/reports')['items']})
  check('Treasurer cannot approve financial aid',nt.req('/ici/requests/'+aid['id']+'/actions','POST',{'action':'Approve','version':aid['version']})[0]==403)
@@ -225,7 +241,7 @@ INSERT INTO "Assignments" ("Id","TenantId","UserId","OrgId","RoleId","IciPortfol
  for i in range(20):
   m=good(admin,'/members','POST',{'clubId':c1,'categoryId':cat,'person':{'legalName':'QA ICI Subscriber '+tag+' '+str(i),'displayName':'QA Subscriber'},'requestKey':str(uuid.uuid4())});mids.append(m['id'])
  check('Initial subscription rejects fewer than 20 members',cp.req('/ici/requests','POST',{'kind':'Subscription','orgId':c1,'title':'Too few initial members','memberIds':mids[:19]})[0]==400)
- sub=request(cp,'Subscription',memberIds=mids,amount=1,reference='QA-MANUAL-RECEIPT');check('Subscription uses INR365 per selected member',sub['amount']==7300 and sub['memberCount']==20)
+ sub=request(cp,'Subscription',memberIds=mids,amount=1,reference='QA-MANUAL-RECEIPT');check('Subscription uses INR500 per selected member',sub['amount']==10000 and sub['memberCount']==20)
  sub=action(cp,sub,'Submit');dup=request(cp,'Subscription',memberIds=mids,reference='QA-DUPLICATE')
  check('Same member cannot be charged twice for the same financial year',cp.req('/ici/requests/'+dup['id']+'/actions','POST',{'action':'Submit','version':dup['version']})[0]==409)
  check('Subscription cannot be approved before payment verification',admin.req('/ici/requests/'+sub['id']+'/actions','POST',{'action':'Approve','version':sub['version']})[0]==409)

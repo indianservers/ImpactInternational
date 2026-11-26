@@ -6,6 +6,7 @@ import { ErrorBox, PageHeader, Skeleton, useWorkspace } from "../App";
 import { Field, ModalForm, useAction, useDebounce } from "../GovernanceUI";
 import PresidentStatistics from "./PresidentStatistics";
 import { IciCareerProfile } from "./IciCareerProfile";
+import { presidentAnnouncementPermission } from "../navigation";
 import "./IciWorkspace.css";
 
 export const iciRoleNames = [
@@ -48,6 +49,20 @@ function useIci(path: string, enabled = true) {
 function Badge({ children }: any) {
   return <span className="ici-badge">{children}</span>;
 }
+
+const catalogRoleNames = [
+  "National President",
+  "National Secretary",
+  "National Treasurer",
+  "National Vice President",
+  "National Director",
+  "National Coordinator",
+  "Regional President",
+  "Club President",
+  "Past National President",
+  "Member",
+];
+
 export default function IciWorkspace() {
   const { w } = useWorkspace(),
     q = useIci("/context"),
@@ -60,6 +75,8 @@ export default function IciWorkspace() {
   const tabs = [
     "Overview",
     "Requests",
+    ...(c.canReadAllActivityReports ? ["Activity reports"] : []),
+    ...(c.role === "Club President" ? ["Title clearance"] : []),
     "Activities",
     ...(c.capabilities.members ? ["Members"] : []),
     ...(w?.permissions.includes("members.transfer.approve")
@@ -80,7 +97,13 @@ export default function IciWorkspace() {
         description={[c.slot, c.portfolio, w?.organization]
           .filter(Boolean)
           .join(" · ")}
-      />
+      >
+        {w?.permissions.includes(presidentAnnouncementPermission) && <div className="header-actions">
+          <Link className="button secondary" to="/app/announcements">Announcements</Link>
+          {c.role !== "Club President" && <Link className="button secondary" to="/app/community/review">Review public posts</Link>}
+          <Link className="button" to="/app/community?compose=activity">Publish activity</Link>
+        </div>}
+      </PageHeader>
       <nav className="ici-tabs" aria-label="Leadership workspace views">
         {tabs.map((t) => (
           <button
@@ -115,7 +138,21 @@ export default function IciWorkspace() {
                   {(
                     definition?.reports || ["Authorized organizational reports"]
                   ).map((s: string) => (
-                    <li key={s}>{s}</li>
+                    <li key={s}>
+                      {c.role === "Club President" && s === "Club Members Details" ? (
+                        <button className="secondary" onClick={() => setTab("Members")}>{s}</button>
+                      ) : c.role === "Club President" && s === "Extended LOs & Title Clearance Status" ? (
+                        <button className="secondary" onClick={() => setTab("Title clearance")}>{s}</button>
+                      ) : c.role === "Club President" && s === "Calendar of Events" ? (
+                        <Link to="/app/events">{s}</Link>
+                      ) : s === "Area, Region & Club Members Details" ? (
+                        <button className="secondary" onClick={() => setTab("Members")}>{s}</button>
+                      ) : s === "Area, Region & Club Activity Details" ? (
+                        <button className="secondary" onClick={() => setTab("Activities")}>{s}</button>
+                      ) : c.canReadAllActivityReports && s === "All submitted activity reports" ? (
+                        <button className="secondary" onClick={() => setTab("Activity reports")}>{s}</button>
+                      ) : s}
+                    </li>
                   ))}
                 </ul>
               </div>
@@ -167,7 +204,11 @@ export default function IciWorkspace() {
           )}
         </>
       ) : tab === "Requests" ? (
-        <Requests context={c} />
+        <Requests key="requests" context={c} />
+      ) : tab === "Activity reports" ? (
+        <Requests key="activity-reports" context={c} initialKind="EventReport" />
+      ) : tab === "Title clearance" ? (
+        <Requests key="title-clearance" context={c} initialKind="TitleClearance" />
       ) : tab === "Activities" ? (
         <Activities context={c} />
       ) : tab === "Members" ? (
@@ -182,7 +223,10 @@ export default function IciWorkspace() {
         <IciCareerProfile />
       ) : (
         <section className="ici-role-grid">
-          {c.definitions.map((d: any) => (
+          {catalogRoleNames.map((name) => {
+            const d = c.definitions.find((role: any) => role.name === name);
+            if (!d) return <article className="panel" key={name}><h2>{name}</h2></article>;
+            return (
             <article className="panel" key={d.name}>
               <Badge>{d.level}</Badge>
               <h2>{d.name}</h2>
@@ -202,7 +246,8 @@ export default function IciWorkspace() {
                 <p>Portfolios: {d.portfolios.join(", ")}</p>
               )}
             </article>
-          ))}
+            );
+          })}
         </section>
       )}
     </div>
@@ -213,7 +258,7 @@ function Requests({ context: c, initialKind = "" }: any) {
   const [kind, setKind] = useState(initialKind),
     [status, setStatus] = useState(""),
     [page, setPage] = useState(1),
-    [create, setCreate] = useState(false),
+    [create, setCreate] = useState(""),
     [selected, setSelected] = useState("");
   const q = useIci(
     "/requests?" + new URLSearchParams({ kind, status, page: String(page) }),
@@ -224,10 +269,21 @@ function Requests({ context: c, initialKind = "" }: any) {
         <h2>
           {initialKind === "FinancialAid"
             ? "Projects requesting financial aid"
+            : initialKind === "EventReport"
+              ? "Activity reports"
+            : initialKind === "TitleClearance"
+              ? "Extended LOs & Title Clearance Status"
             : "Requests & decisions"}
         </h2>
         {c.submitKinds.length > 0 && (
-          <button onClick={() => setCreate(true)}>New request</button>
+          <div className="actions">
+            {c.submitKinds.some((kind: string) => kind !== "EventReport") && (
+              <button onClick={() => setCreate(c.submitKinds.includes(initialKind) ? initialKind : c.submitKinds[0])}>New request</button>
+            )}
+            {c.submitKinds.includes("EventReport") && (
+              <button onClick={() => setCreate("EventReport")}>New activity report</button>
+            )}
+          </div>
         )}
       </div>
       <div className="ici-filters">
@@ -322,9 +378,10 @@ function Requests({ context: c, initialKind = "" }: any) {
       {create && (
         <RequestForm
           context={c}
-          onClose={() => setCreate(false)}
+          initialKind={create}
+          onClose={() => setCreate("")}
           onSaved={(r: any) => {
-            setCreate(false);
+            setCreate("");
             setSelected(r.id);
           }}
         />
@@ -511,12 +568,12 @@ function RequestDetails({ id, context: c, onClose }: any) {
     </ModalForm>
   );
 }
-function RequestForm({ context: c, initial, onClose, onSaved }: any) {
+function RequestForm({ context: c, initial, initialKind, onClose, onSaved }: any) {
   const { w } = useWorkspace(),
     a = useAction(),
     qc = useQueryClient();
   const [f, set] = useState<any>({
-    kind: c.submitKinds[0],
+    kind: initialKind || c.submitKinds[0],
     orgId: w?.orgId,
     title: "",
     description: "",
@@ -598,7 +655,7 @@ function RequestForm({ context: c, initial, onClose, onSaved }: any) {
   );
   return (
     <ModalForm
-      title={initial ? "Edit request" : "New ICI request"}
+      title={kind === "EventReport" ? (initial ? "Edit activity report" : "New activity report") : initial ? "Edit request" : "New ICI request"}
       onClose={onClose}
       busy={a.busy}
       feedback={a.feedback}
@@ -744,9 +801,9 @@ function RequestForm({ context: c, initial, onClose, onSaved }: any) {
             />
           </label>
           <label>
-            Related activity
+            {kind === "EventReport" ? "Related calendar event (optional)" : "Related activity"}
             <select
-              required={kind !== "EventBid"}
+              required={kind === "FinancialAid"}
               value={f.eventId}
               onChange={(e) =>
                 set({
@@ -762,7 +819,7 @@ function RequestForm({ context: c, initial, onClose, onSaved }: any) {
               <option value="">
                 {kind === "EventBid"
                   ? "Proposal without an existing event"
-                  : "Choose activity"}
+                  : kind === "EventReport" ? "Report an event, program or activity without a calendar link" : "Choose activity"}
               </option>
               {reports.data?.items.map((x: any) => (
                 <option key={x.id} value={x.id}>
@@ -842,9 +899,9 @@ function RequestForm({ context: c, initial, onClose, onSaved }: any) {
       {kind === "Subscription" && (
         <>
           <p>
-            {money(365)} per member. Initial registration requires at least 20
+            {money(c.subscriptionPerMember)} per member. Initial registration requires at least 20
             members. Selected: {f.memberIds.length} · Total:{" "}
-            {money(f.memberIds.length * 365)}.
+            {money(f.memberIds.length * c.subscriptionPerMember)}.
           </p>
           <label>
             Find active member

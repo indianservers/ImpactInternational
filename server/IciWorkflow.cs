@@ -4,14 +4,18 @@ namespace Clubs;
 
 public static class IciWorkflow
 {
-    public static string[] SubmitKinds(string role, bool admin) => admin ? IciPolicy.RequestKinds : role switch
+    public static string[] SubmitKinds(string role, bool admin) => admin ? IciPolicy.RequestKinds.Where(kind => kind != "EventReport" || CanSubmitActivityReport(role)).ToArray() : role switch
     {
         "Club President" => ["TitleClearance", "Subscription", "EventBid", "EventReport", "FinancialAid"],
         "Regional President" => ["EventBid", "EventReport", "FinancialAid"],
+        _ when CanSubmitActivityReport(role) => ["EventReport"],
         "National President" => ["ClubCreation", "ClubMapping", "RegionMapping", "TeamHandover"],
         "Executive Board" => ["ClubCreation", "ClubMapping", "RegionMapping", "TeamHandover", "LegalAction"],
         _ => []
     };
+    public static bool CanSubmitActivityReport(string role) => role is
+        "Club President" or "Regional President" or "National Coordinator" or "National Director" or
+        "National Vice President" or "National Secretary" or "National Treasurer";
     public static string[] Route(string kind, string ownerLevel) => kind switch
     {
         "Subscription" => ["Administration"],
@@ -139,10 +143,14 @@ public static class IciWorkflow
         var level = await (from o in a.Db.Orgs join l in a.Db.Levels on o.LevelId equals l.Id where o.Id == input.OrgId select l.Name).SingleAsync();
         if (input.Kind is "TitleClearance" or "Subscription") Check(level == "Club", "Use the requesting club as the owner.");
         if (input.EventId != null) Check(await IciPolicy.Events(a, w, a.Db.Events).AnyAsync(e => e.Id == input.EventId && e.TenantId == w.TenantId && e.OrgId == input.OrgId), "Event is outside this request's scope.", 404);
-        if (input.Kind is "EventReport" or "FinancialAid") Check(input.EventId != null, "Select the related event or project activity.");
-        if (input.Kind == "EventReport") Check(await a.Db.Events.AnyAsync(e => e.Id == input.EventId && e.EndsAt <= DateTimeOffset.UtcNow), "Only completed activities can be reported.");
+        if (input.Kind == "FinancialAid") Check(input.EventId != null, "Select the related event or project activity.");
+        if (input.Kind == "EventReport" && input.EventId != null) Check(await a.Db.Events.AnyAsync(e => e.Id == input.EventId && e.EndsAt <= DateTimeOffset.UtcNow), "Only completed activities can be reported.");
+        if (input.Kind == "EventReport" && input.EventId == null && submit)
+            Check(!string.IsNullOrWhiteSpace(input.Description), "Describe the event, program or activity.");
         if (input.Kind == "FinancialAid") Check(input.Amount > 0 && input.Description.Trim().Length >= 10, "Describe the project and requested financial assistance.");
         var portfolio = input.EventId == null ? input.Portfolio : await a.Db.Events.Where(e => e.Id == input.EventId).Select(e => e.ActivityProgram != "" ? e.ActivityProgram : e.ActivityType == "Leadership" ? "Executive Leadership" : e.ActivityType).SingleAsync();
+        if (input.Kind == "EventReport" && input.EventId == null)
+            portfolio = IciPolicy.PortfolioRequired(role) ? w.IciPortfolio : "";
         if (input.Kind == "TitleClearance")
         {
             Check(input.TargetOrgId != null && await a.Db.Orgs.AnyAsync(o => o.Id == input.TargetOrgId && o.TenantId == w.TenantId && o.Status == "Active" && a.Db.Levels.Any(l => l.Id == o.LevelId && l.Name == "Region")), "Select the requesting club's region.");
@@ -159,7 +167,7 @@ public static class IciWorkflow
             Check(await a.Db.Memberships.CountAsync(m => members.Contains(m.Id) && m.TenantId == w.TenantId && m.ClubId == input.OrgId && m.Status == "Active" && (m.EndsAt == null || m.EndsAt > DateTimeOffset.UtcNow)) == members.Length, "All selected members must be active in the requesting club.");
             var initial = !await a.Db.IciRequests.AnyAsync(r => r.TenantId == w.TenantId && r.OrgId == input.OrgId && r.Kind == "Subscription" && r.Status == "Approved");
             Check(!initial || members.Length >= 20, "The initial subscription must cover at least 20 registered members.");
-            count = members.Length; amount = 365m * count;
+            count = members.Length; amount = (decimal)IciPolicy.SubscriptionPerMember * count;
             if (submit) Check(input.Reference.Trim().Length >= 3, "Record a subscription payment reference for administrative verification.");
         }
         if (input.Kind is "ClubCreation" or "ClubMapping")

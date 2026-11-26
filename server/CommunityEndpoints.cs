@@ -24,7 +24,9 @@ public static class CommunityEndpoints
         var descendants = await a.VisibleIds(w).ToArrayAsync();
         var parents = await a.Db.Database.SqlQuery<Guid>($"WITH RECURSIVE parents AS(SELECT \"Id\",\"ParentId\" FROM \"Orgs\" WHERE \"TenantId\"={w.TenantId} AND \"Id\"={w.OrgId} UNION ALL SELECT o.\"Id\",o.\"ParentId\" FROM \"Orgs\" o JOIN parents p ON o.\"Id\"=p.\"ParentId\" WHERE o.\"TenantId\"={w.TenantId}) SELECT \"Id\" AS \"Value\" FROM parents").ToArrayAsync();
         var role = await a.Db.Roles.Where(r => r.Id == w.RoleId).Select(r => r.Name).SingleAsync();
-        var president = LeaderCommunications.PresidentLevels.ContainsKey(role);
+        var president = LeaderCommunications.PresidentLevels.TryGetValue(role, out var level) &&
+            await a.Db.Orgs.AnyAsync(o => o.Id == w.OrgId && o.TenantId == w.TenantId &&
+                a.Db.Levels.Any(l => l.Id == o.LevelId && l.Name == level));
         return new(w, descendants.Concat(parents).Distinct().ToArray(), descendants, parents, platform, president || grants.Contains("communications.manage"),
             platform || president || grants.Any(p => p is "communications.manage" or "governance.reports" or "reports.view"));
     }
@@ -43,7 +45,7 @@ public static class CommunityEndpoints
     {
         if (visibility == "Hierarchy" && p.Visibility == "Hierarchy") return;
         if (visibility == null) return; // Compatibility with old clients: don't widen or clear an existing audience.
-        Check(new[] { "Club", "Region", "National", "Public" }.Contains(visibility), "Choose Club, Region, National or Public visibility.");
+        Check(new[] { "Club", "Region", "National", "International", "Public" }.Contains(visibility), "Choose a community audience or Public visibility.");
         if (visibility == "Public") { p.Visibility = visibility; p.AudienceOrgId = null; return; }
         var path = await a.Db.Database.SqlQuery<Guid>($"""
             WITH RECURSIVE parents AS (
@@ -53,6 +55,7 @@ public static class CommunityEndpoints
             """).ToArrayAsync();
         var audience = await a.Db.Orgs.Where(o => o.TenantId == p.TenantId && path.Contains(o.Id) && a.Db.Levels.Any(l => l.Id == o.LevelId && l.Name == visibility)).Select(o => (Guid?)o.Id).SingleOrDefaultAsync();
         Check(audience != null, "This unit has no " + visibility + " audience. Choose its own level or a broader audience.");
+        Check(visibility != "International" || audience == p.OrgId, "International updates must originate at headquarters.", 403);
         p.Visibility = visibility; p.AudienceOrgId = audience;
     }
     public static async Task<CommunityPost> Post(Guid id, Db db, Scope s) => await Posts(db, s).SingleOrDefaultAsync(p => p.Id == id) ?? throw new ApiError(404, "Community update is outside your spaces or unavailable.");
@@ -81,7 +84,7 @@ public static class CommunityEndpoints
             var s = await GetScope(a); var units = await a.Db.Orgs.Where(o => o.TenantId == s.W.TenantId && (s.ReadIds.Contains(o.Id) || Posts(a.Db, s).Any(p => p.OrgId == o.Id)) && o.Status == "Active")
                 .OrderBy(o => o.Name).Select(o => new { o.Id, o.Name, o.ParentId, level = a.Db.Levels.Where(l => l.Id == o.LevelId).Select(l => l.Name).First(),
                     canPublish = s.Manage && (s.Platform || o.Id == s.W.OrgId), canReport = s.Reports && s.ReportIds.Contains(o.Id) }).ToListAsync();
-            return new { today = await Today(a), workspaceOrgId = s.W.OrgId, canReport = s.Reports, categories = Categories, visibilityOptions = new[] { "Club", "Region", "National", "Public" }, spaces = units };
+            return new { today = await Today(a), workspaceOrgId = s.W.OrgId, canReport = s.Reports, categories = Categories, visibilityOptions = new[] { "Club", "Region", "National", "International", "Public" }, spaces = units };
         });
         api.MapGet("/community/posts", async (Access a, Guid? orgId = null, string search = "", string category = "", int page = 1) => {
             var s = await GetScope(a); Check(page is >= 1 and <= 10000 && search.Length <= 100 && (category == "" || Categories.Contains(category)), "Invalid community filters.");
@@ -98,7 +101,7 @@ public static class CommunityEndpoints
             Check(await a.Db.Orgs.AnyAsync(o => o.Id == input.OrgId && o.TenantId == s.W.TenantId && o.Status == "Active"), "Choose an active organization.");
             var hash = Hash(GovernanceService.Pack(input with { Version = 1 }));
             var existing = await a.Db.CommunityPosts.SingleOrDefaultAsync(p => p.TenantId == s.W.TenantId && p.AuthorId == s.W.UserId && p.RequestKey == input.RequestKey);
-            if (existing != null) { Check(existing.RequestHash == hash, "This submission key belongs to another update.", 409); return Results.Ok(new { existing.Id, existing.Version }); }
+            if (existing != null) { Check(existing.RequestHash == hash, "This submission key belongs to another update.", 409); return Results.Ok(new { existing.Id, existing.Version, existing.Status }); }
             var post = new CommunityPost { TenantId = s.W.TenantId, OrgId = input.OrgId, AuthorId = s.W.UserId, Title = input.Title.Trim(), Body = input.Body.Trim(),
                 Category = input.Category, ActivityOn = input.ActivityOn, Participants = input.Participants, VolunteerHours = input.VolunteerHours, Location = input.Location.Trim(),
                 SourceEventId = input.SourceEventId, Latitude = input.Latitude, Longitude = input.Longitude, LinkUrl = input.LinkUrl.Trim(), Pinned = input.Pinned, RequestKey = input.RequestKey, RequestHash = hash };
@@ -108,7 +111,8 @@ public static class CommunityEndpoints
             }
             await SetVisibility(a, post, input.Visibility);
             await CommunityGrowthService.ApplyReview(a, s, post);
-            a.Db.CommunityPosts.Add(post); await CommunityGrowthService.SetTags(a, s, post, input.ParticipantIds); await a.Log(s.W, "community.post.published", post.Id.ToString(), GovernanceService.Pack(new { post.OrgId, post.Category }));
+            a.Db.CommunityPosts.Add(post); await CommunityGrowthService.SetTags(a, s, post, input.ParticipantIds); await a.Log(s.W,
+                post.Status == "Pending" ? "community.post.submitted" : "community.post.published", post.Id.ToString(), GovernanceService.Pack(new { post.OrgId, post.Category }));
             await tx.CommitAsync(); return Results.Ok(new { post.Id, post.Version, post.Status });
         });
         api.MapPut("/community/posts/{id:guid}", async (Guid id, CommunityPostInput input, Access a) => {

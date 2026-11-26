@@ -15,6 +15,7 @@ export const financeMenu = [
 ] as const;
 const tab = (label: string, path: string, ...permissions: string[]): Tab => ({ label, to: `/app${path}`, permissions });
 export const duesTab = tab("Dues & Membership", "/finance/dues", "finance.dues.reports");
+export const presidentAnnouncementPermission = "communications.member-announcements";
 
 // Keep feature URLs stable: bookmarks, detail links and browser history select the same tab.
 const featureSections = [
@@ -56,7 +57,7 @@ const featureSections = [
     tab("Roles & access", "/administration", "roles.view"), tab("Audit trail", "/audit", "audit.view"), tab("Impact settings", "/settings", "settings.view"), tab("Certifications", "/certifications", "settings.manage"), tab("Certified people", "/certified-people", "settings.manage"),
   ] },
   { id: "community", label: "My Impact community", icon: UserRound, tabs: [
-    tab("My membership", "/my-membership"), tab("My certifications", "/my-certifications"), tab("Join a club", "/apply"), tab("Profile & security", "/profile"),
+    tab("My membership", "/my-membership"), tab("Announcements", "/announcements", "directory.view"), tab("My certifications", "/my-certifications"), tab("Join a club", "/apply"), tab("Profile & security", "/profile"),
   ] },
 ];
 

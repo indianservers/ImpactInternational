@@ -18,7 +18,6 @@ public static class CommunityGrowthService
         p.ReviewNote = ""; p.ReviewedBy = null; p.ReviewedAt = null;
         if (p.Visibility != "Public" || !required || s.Platform) { p.Status = "Published"; p.ReviewOrgId = null; return; }
         p.ReviewOrgId = await a.Db.Orgs.Where(o => o.Id == p.OrgId && o.TenantId == p.TenantId).Select(o => o.ParentId).SingleAsync();
-        Check(p.ReviewOrgId != null, "Public updates at headquarters require Platform Admin approval.", 409);
         p.Status = "Pending";
     }
     public static async Task<ClubEvent> SourceEvent(Guid id, Access a, CommunityEndpoints.Scope s, Guid? org = null)

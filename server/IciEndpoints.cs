@@ -9,18 +9,22 @@ public static class IciEndpoints
     static IciRequestInput Input(IciRequest r, IDataProtectionProvider keys) => GovernanceService.Unpack<IciRequestInput>(r.Kind == "LegalAction" ? Protector(keys).Unprotect(r.Payload) : r.Payload);
     static async Task<IQueryable<IciRequest>> Requests(Access a, Assignment w)
     {
-        var q = a.Db.IciRequests.Where(r => r.TenantId == w.TenantId && a.Visible(w).Any(o => o.Id == r.OrgId));
+        var tenantRequests = a.Db.IciRequests.Where(r => r.TenantId == w.TenantId);
+        var q = tenantRequests.Where(r => a.Visible(w).Any(o => o.Id == r.OrgId));
         if (await IciPolicy.Administrator(a, w)) return q;
         var role = await IciPolicy.Role(a, w);
         if (role == "Executive Board") return q;
         q = q.Where(r => r.Kind != "LegalAction");
-        if (role == "National Treasurer") return q.Where(r => r.Kind == "FinancialAid" && r.Status != "Draft");
+        var allReports = tenantRequests.Where(r => r.Kind == "EventReport" && r.Status != "Draft");
+        if (role == "National President") return q.Union(allReports);
+        if (role == "National Secretary") return q.Where(r => r.CreatorId == w.UserId).Union(allReports);
+        if (role == "National Treasurer") return q.Where(r => r.Kind == "FinancialAid" && r.Status != "Draft" || r.Kind == "EventReport" && r.CreatorId == w.UserId).Union(allReports);
         if (role is "Regional Director" or "National Director" or "National Coordinator")
         {
             var events = IciPolicy.Events(a, w, a.Db.Events).Select(e => e.Id);
-            return q.Where(r => r.EventId != null && events.Contains(r.EventId.Value) && (r.Kind == "EventReport" || r.Kind == "EventBid"));
+            return q.Where(r => r.EventId != null && events.Contains(r.EventId.Value) && (r.Kind == "EventReport" || r.Kind == "EventBid")
+                || r.Kind == "EventReport" && r.EventId == null && (r.CreatorId == w.UserId || w.IciPortfolio != "" && r.Portfolio == w.IciPortfolio));
         }
-        if (role == "National President") return q;
         if (role == "Regional President") return q.Where(r => r.Kind == "EventReport" || r.CreatorId == w.UserId);
         return q.Where(r => r.CreatorId == w.UserId);
     }
@@ -86,11 +90,12 @@ public static class IciEndpoints
                 ancestors,
                 submitKinds = IciWorkflow.SubmitKinds(role, admin),
                 activityPrograms = IciPolicy.Programs,
-                subscriptionPerMember = 365,
+                subscriptionPerMember = IciPolicy.SubscriptionPerMember,
+                canReadAllActivityReports = IciPolicy.CanReadAllActivityReports(role),
                 titleClearanceFee = 100,
                 initialSubscriptionMinimum = 20,
                 capabilities = new { admin, team = admin || grants.Contains("ici.team"), members = grants.Contains("members.view"), bank = IciPolicy.OwnBank(role), legal = admin || role == "Executive Board", review = admin || grants.Contains("ici.review") },
-                source = new { title = "ICI Portal.pdf", notebook = "https://notebook.google.com/notebook/e9b1eee2-1519-46ef-8038-cc45879bbaf0", note = "National Secretary is listed without separate duties; profile access and assigned-region reports are provided without additional approval powers. Area means assigned regions within the four-level hierarchy." }
+                source = new { title = "ICI Portal.pdf", notebook = "https://notebook.google.com/notebook/e9b1eee2-1519-46ef-8038-cc45879bbaf0", note = "Area means assigned regions within the four-level hierarchy." }
             };
         });
         api.MapGet("/ici/reports", Reports);

@@ -75,6 +75,7 @@ export default function MemberPortal() {
           <Plus size={14} />
           Find another club
         </Link>
+        {w?.permissions.includes("directory.view") && <Link className="button secondary" to="/app/announcements">Announcements</Link>}
       </PageHeader>
       <ErrorBox error={error} />
       {message && (

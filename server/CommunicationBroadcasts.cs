@@ -413,7 +413,7 @@ public static partial class CommunicationEndpoints
             "/announcements",
             async (CommunicationService s) =>
             {
-                var w = await s.A.Workspace("communications.view");
+                var w = await s.A.WorkspaceAny("communications.view", "directory.view");
                 var u = await s.A.User();
                 return await s
                     .Db.CommunicationBroadcasts.Where(b =>
@@ -449,12 +449,16 @@ public static partial class CommunicationEndpoints
                         b.SendAt,
                         b.ExpiresAt,
                         b.Version,
+                        organization = s.Db.Orgs.Where(o => o.Id == b.OrgId).Select(o => o.Name).First(),
                         publisher = s
                             .Db.Users.Where(u => u.Id == b.CreatorId)
                             .Select(u => u.Name)
                             .First(),
                         acknowledged = s.Db.CommunicationRecipients.Any(r =>
                             r.BroadcastId == b.Id && r.UserId == u.Id && r.Exclusion == "" && r.AcknowledgedAt != null
+                        ),
+                        seen = s.Db.CommunicationRecipients.Any(r =>
+                            r.BroadcastId == b.Id && r.UserId == u.Id && r.Exclusion == "" && r.SeenAt != null
                         ),
                     })
                     .ToListAsync();
@@ -464,23 +468,26 @@ public static partial class CommunicationEndpoints
             "/announcements/{id:guid}/acknowledge",
             async (Guid id, CommunicationService s) =>
             {
-                var w = await s.A.Workspace("communications.view");
+                var w = await s.A.WorkspaceAny("communications.view", "directory.view");
                 var u = await s.A.User();
                 var b = await s.Db.CommunicationBroadcasts.SingleOrDefaultAsync(b =>
                     b.Id == id
                     && b.TenantId == w.TenantId
                     && b.Kind == "Announcement"
                     && new[] { "Sending", "Completed", "Partially Completed" }.Contains(b.Status)
+                    && b.SendAt <= DateTimeOffset.UtcNow
                     && (b.ExpiresAt == null || b.ExpiresAt > DateTimeOffset.UtcNow)
                 );
                 Check(b != null, "Announcement unavailable.", 404);
-                var r = await s.Db.CommunicationRecipients.SingleOrDefaultAsync(r =>
+                var recipients = await s.Db.CommunicationRecipients.Where(r =>
                     r.BroadcastId == id && r.UserId == u.Id && r.Exclusion == ""
-                );
-                Check(r != null, "Announcement is outside your audience.", 404);
-                r.SeenAt ??= DateTimeOffset.UtcNow;
-                if (b.Acknowledgment)
-                    r.AcknowledgedAt ??= DateTimeOffset.UtcNow;
+                ).ToListAsync();
+                Check(recipients.Count > 0, "Announcement is outside your audience.", 404);
+                foreach (var recipient in recipients)
+                {
+                    recipient.SeenAt ??= DateTimeOffset.UtcNow;
+                    if (b.Acknowledgment) recipient.AcknowledgedAt ??= DateTimeOffset.UtcNow;
+                }
                 await s.Db.SaveChangesAsync();
                 return Results.NoContent();
             }

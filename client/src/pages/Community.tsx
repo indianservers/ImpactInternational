@@ -1,5 +1,5 @@
 import {useEffect,useState} from 'react';
-import {Link,useLocation} from 'react-router-dom';
+import {Link,useLocation,useSearchParams} from 'react-router-dom';
 import {useQuery,useQueryClient} from '@tanstack/react-query';
 import {MessageCircle,ThumbsUp,Pin,Plus,CalendarDays,MapPin,Users,Clock,FileText,Download,ShieldCheck} from 'lucide-react';
 import {api} from '../api';
@@ -15,16 +15,28 @@ const dateToday=()=>{const d=new Date();return new Date(d.getTime()-d.getTimezon
 export default function Community(){const path=useLocation().pathname;return path.endsWith('/storage')?<GoogleMediaSettings/>:path.endsWith('/reports')?<ActivityReport/>:path!=='/app/community'&&path!=='/app/community/'?<CommunityGrowth/>:<><CommunityLinks/><Feed/></>;}
 function Feed(){
  const {w,me}=useWorkspace(),qc=useQueryClient();const spaces=useCommunity('/community/spaces');const [org,setOrg]=useState(''),[category,setCategory]=useState(''),[search,setSearch]=useState(''),[term,setTerm]=useState(''),[page,setPage]=useState(1),[edit,setEdit]=useState<Row>(),[error,setError]=useState<unknown>();
+ const [params,setParams]=useSearchParams();
+ const [notice,setNotice]=useState('');
  useEffect(()=>{const t=setTimeout(()=>{setTerm(search);setPage(1);},300);return()=>clearTimeout(t);},[search]);
  const q=useCommunity('/community/posts?'+new URLSearchParams({page:String(page),search:term,category,...(org?{orgId:org}:{})}));
  const allowed=spaces.data?.spaces.filter((s:Row)=>s.canPublish)||[];const refresh=()=>qc.invalidateQueries({queryKey:['community']});
- return <><PageHeader title="Community spaces" eyebrow="ACTIVITY, IDEAS & IMPACT" description="Club conversations, photos, videos and updates from your community.">{me.platformAdmin&&<Link className="button secondary" to="/app/community/storage">Google media storage</Link>}<Link className="button secondary" to={"/activities/"+w?.tenantId} target="_blank">Public activities</Link>{spaces.data?.canReport&&<Link className="button secondary" to="/app/community/reports"><FileText size={16}/>Activity report</Link>}{allowed.length>0&&<button onClick={()=>setEdit({activityOn:spaces.data?.today,orgId:allowed.find((s:Row)=>s.id===org)?.id||allowed.find((s:Row)=>s.id===w?.orgId)?.id||allowed[0].id})}><Plus size={16}/>Post an update</button>}</PageHeader>
+ const publishingOrg=allowed.find((s:Row)=>s.id===org)?.id||allowed.find((s:Row)=>s.id===w?.orgId)?.id||allowed[0]?.id;
+ const today=spaces.data?.today;
+ useEffect(()=>{
+   if(params.get('compose')!=='activity'||!publishingOrg||!today)return;
+   setEdit({activityOn:today,orgId:publishingOrg});
+   const next=new URLSearchParams(params);
+   next.delete('compose');
+   setParams(next,{replace:true});
+ },[params,publishingOrg,today,setParams]);
+ return <><PageHeader title="Community spaces" eyebrow="ACTIVITY, IDEAS & IMPACT" description="Club conversations, photos, videos and updates from your community.">{me.platformAdmin&&<Link className="button secondary" to="/app/community/storage">Google media storage</Link>}<Link className="button secondary" to={"/activities/"+w?.tenantId} target="_blank">Public activities</Link>{spaces.data?.canReport&&<Link className="button secondary" to="/app/community/reports"><FileText size={16}/>Activity report</Link>}{publishingOrg&&<button onClick={()=>{setNotice('');setEdit({activityOn:today,orgId:publishingOrg});}}><Plus size={16}/>Post an update</button>}</PageHeader>
+ {notice&&<p className="success" role="status">{notice}</p>}
  <section className="cm-scope-banner"><ShieldCheck size={24}/><div><strong>{w?.organization}</strong><p>Reading as {w?.role}. Each update has its own audience. Presidents can oversee activities in the units they lead.</p></div><span>YOUR COMMUNITY</span></section>
- <div className="cm-layout"><aside className="cm-spaces"><h2>Your spaces</h2><button className={!org?'active':''} onClick={()=>{setOrg('');setPage(1);}}>All my spaces</button><label>Find a space<select aria-label="Community space" value={org} onChange={e=>{setOrg(e.target.value);setPage(1);}}><option value="">All my spaces</option>{spaces.data?.spaces.map((s:Row)=><option value={s.id} key={s.id}>{s.level} · {s.name}</option>)}</select></label>{spaces.data?.spaces.filter((s:Row)=>s.id===w?.orgId||s.canPublish).slice(0,8).map((s:Row)=><button key={s.id} className={org===s.id?'active':''} onClick={()=>{setOrg(s.id);setPage(1);}}><small>{s.level}</small>{s.name}{s.canPublish&&<span>Admin</span>}</button>)}<p>Only the respective unit’s authorized admins can publish. Members can read, react and comment in their spaces.</p></aside>
+ <div className="cm-layout"><aside className="cm-spaces"><h2>Your spaces</h2><button className={!org?'active':''} onClick={()=>{setOrg('');setPage(1);}}>All my spaces</button><label>Find a space<select aria-label="Community space" value={org} onChange={e=>{setOrg(e.target.value);setPage(1);}}><option value="">All my spaces</option>{spaces.data?.spaces.map((s:Row)=><option value={s.id} key={s.id}>{s.level} · {s.name}</option>)}</select></label>{spaces.data?.spaces.filter((s:Row)=>s.id===w?.orgId||s.canPublish).slice(0,8).map((s:Row)=><button key={s.id} className={org===s.id?'active':''} onClick={()=>{setOrg(s.id);setPage(1);}}><small>{s.level}</small>{s.name}{s.canPublish&&<span>Can publish</span>}</button>)}<p>Presidents and authorized administrators can publish in their assigned spaces.</p></aside>
  <div className="cm-main"><div className="cm-toolbar"><input aria-label="Search community updates" value={search} placeholder="Search activities and announcements…" onChange={e=>setSearch(e.target.value)}/><select aria-label="Activity category" value={category} onChange={e=>{setCategory(e.target.value);setPage(1);}}><option value="">All categories</option>{spaces.data?.categories.map((s:string)=><option key={s}>{s}</option>)}</select></div><ErrorBox error={error||q.error||spaces.error}/>
  {q.isPending?<Skeleton/>:q.data?.items.length?q.data.items.map((p:Row)=><PostCard key={p.id} post={p} refresh={refresh} edit={()=>setEdit(p)} onError={setError}/>):<div className="cm-empty"><MessageCircle size={36}/><h3>No updates in this view yet</h3><p>{allowed.length?'Share an activity, training, service project or announcement with your community.':'Updates from your club and leadership will appear here.'}</p></div>}
  {q.data?.total>15&&<div className="cm-pager"><span>Page {page} · {q.data!.total} updates</span><button className="secondary" disabled={page===1} onClick={()=>setPage(page-1)}>Previous</button><button className="secondary" disabled={page*15>=q.data!.total} onClick={()=>setPage(page+1)}>Next</button></div>}
- </div></div>{edit&&<PostEditor value={edit} spaces={spaces.data?.spaces||[]} categories={spaces.data?.categories||[]} close={()=>setEdit(undefined)} saved={()=>{setEdit(undefined);refresh();}}/>}</>;
+ </div></div>{edit&&<PostEditor value={edit} spaces={spaces.data?.spaces||[]} categories={spaces.data?.categories||[]} close={()=>setEdit(undefined)} saved={status=>{setEdit(undefined);setPage(1);setNotice(status==='Pending'?'Activity submitted for review.':edit.id?'Activity updated.':'Activity published.');refresh();}}/>}</>;
 }
 function PostCard({post:p,refresh,edit,onError}:{post:Row;refresh:()=>void;edit?:()=>void;onError:(e:unknown)=>void}){
  const {w}=useWorkspace();

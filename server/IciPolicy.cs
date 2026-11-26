@@ -5,27 +5,30 @@ namespace Clubs;
 public record IciRoleDefinition(string Name, string Level, string[] Features, string[] Reports, string[] Portfolios);
 public static class IciPolicy
 {
+    public const int SubscriptionPerMember = 500;
+    const string ProfileFeatures = "Update profile and change password: name, mobile number, email, gender, date of birth, address, training career and leadership career";
     public static readonly string[] ActivityPortfolios = ["Business", "Executive Leadership", "Service", "Training", "Nari Cell"];
     public static readonly string[] CoordinatorPortfolios = ["Mini & Mega Impact", "EPS", "Young Minds", "Skill Proficiency", "Social Media"];
     public static readonly string[] Programs = [.. CoordinatorPortfolios, "National pro"];
     public static readonly IciRoleDefinition[] Roles = [
         new("Executive Board","International",["Title clearance","Final member transfer approval","Club creation and regional mapping","Region-to-NVP mapping","Regional event bid and report approval","Leadership handovers including National President","Confidential legal case tracking"],["Members and activities across authorized regions and clubs"],[]),
         new("Office Bearers","National",["Own profile and career updates"],["Member and activity reports in assigned regions"],[]),
-        new("National President","National",["Own profile and career updates","Title clearance","Final member transfer approval","Club creation and regional mapping","Region-to-NVP mapping","Club event bid approval","Leadership handovers excluding National President"],["ICI member information across the association","Activities within national scope"],[]),
-        new("National Secretary","National",["Own profile and career updates"],["ICI member information across the association","Assigned-region reporting"],[]),
-        new("National Treasurer","National",["Own profile and career updates"],["ICI member information across the association","Event and project submissions requesting financial aid"],[]),
+        new("National President","National",[ProfileFeatures,"Approve or reject title clearance","Final member transfer approval","Create new clubs","Map clubs to regions","Map regions to National Vice Presidents","Approve club event bids","Hand over team access, excluding the National President"],["Area, Region & Club Members Details","Area, Region & Club Activity Details","All submitted activity reports"],[]),
+        new("National Secretary","National",["Own profile and career updates"],["ICI member information across the association","All submitted activity reports"],[]),
+        new("National Treasurer","National",["Own profile and career updates"],["ICI member information across the association","All submitted activity reports","Event and project submissions requesting financial aid"],[]),
         new("National Vice President","National",["Own profile and career updates","Inward and outward member transfer review"],["Members and activities in assigned regions"],[]),
         new("National Director","National",["Own profile and career updates","Final club event approval after Regional President","Regional event pre-approval before Executive Board"],["Activities in assigned portfolio across national, region and club scopes"],[..ActivityPortfolios,"National pro"]),
         new("National Coordinator","National",["Own profile and career updates"],["Activities in assigned initiative across national, region and club scopes"],CoordinatorPortfolios),
         new("Regional President","Region",["Own profile, bank and career updates","Inward and outward member transfer review","Event bidding, reporting and creation","Club event and report review"],["Information for clubs and members within the assigned region","Region and club activities"],[]),
         new("Regional Director","Region",["Own profile and career updates"],["Region and club activities in assigned portfolio"],ActivityPortfolios),
-        new("Club President","Club",["Own profile, bank and career updates","Subscription payment records: INR 365/member; initial minimum 20","Add new and existing members","Member transfer requests","New LO title clearance: INR 100","Event bidding, reporting and creation"],["Club member details","Extended LOs and title-clearance status","Event calendar"],[])
+        new("Club President","Club",[ProfileFeatures + ", plus bank details",$"Subscription payment: ₹{SubscriptionPerMember} per member, with an initial minimum of 20 registered members","Add new and existing members with name, mobile number, email, gender, date of birth and address","Request member transfers","New LO title clearance: ₹100","Submit event bids","Submit activity reports","Create new events"],["Club Members Details","Extended LOs & Title Clearance Status","Calendar of Events"],[])
     ];
     public static readonly string[] RequestKinds = ["TitleClearance", "Subscription", "EventBid", "EventReport", "FinancialAid", "ClubCreation", "ClubMapping", "RegionMapping", "TeamHandover", "LegalAction"];
     public static bool IsRole(string role) => Roles.Any(r => r.Name == role);
     public static bool CoverageRequired(string role) => role is "National Vice President" or "Office Bearers" or "National Secretary";
     public static bool PortfolioRequired(string role) => role is "National Director" or "National Coordinator" or "Regional Director";
     public static readonly string[] AssociationMemberReaders = ["National President", "National Secretary", "National Treasurer"];
+    public static bool CanReadAllActivityReports(string role) => AssociationMemberReaders.Contains(role);
     public static bool OwnBank(string role) => role is "Club President" or "Regional President";
     public static Task<string> Role(Access a, Assignment w) => a.Db.Roles.Where(r => r.Id == w.RoleId && r.TenantId == w.TenantId).Select(r => r.Name).SingleAsync();
     public static async Task<bool> Administrator(Access a, Assignment w) => (await a.User()).PlatformAdmin || (await Role(a, w)) is "Association Super Admin" or "Main Admin";
@@ -42,6 +45,7 @@ public static class IciPolicy
         if (role is "National Director") p.AddRange(["governance.approve", "ici.review"]);
         if (role is "Executive Board") p.AddRange(["members.view", "members.personal.view", "members.contacts.view", "directory.view"]);
         if (role is "National President" or "Executive Board") p.AddRange(["leadership.view", "members.transfer.approve", "ici.submit", "ici.review", "ici.team"]);
+        if (IciWorkflow.CanSubmitActivityReport(role)) p.Add("ici.submit");
         return p.Distinct().ToArray();
     }
     public static async Task Configure(Db db)
