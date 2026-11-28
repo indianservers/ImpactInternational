@@ -302,7 +302,7 @@ INSERT INTO "Assignments" ("Id","TenantId","UserId","OrgId","RoleId","IciPortfol
   raise AssertionError(data)
  import_state('Ready')
  assert cp.req(job_path+'/commit','POST',{})[0]==202
- check('Excel import completes with a linked but unverified account',import_state('Completed')['importedRows']==2 and sql(f'''SELECT count(*) FROM "Users" u JOIN "Persons" p ON p."UserId"=u."Id" WHERE u."Email"='{excel_email}' AND NOT u."Verified"''')=='1')
+ check('Excel import completes with an enabled account and no preset password',import_state('Completed')['importedRows']==2 and sql(f'''SELECT count(*) FROM "Users" u JOIN "Persons" p ON p."UserId"=u."Id" WHERE u."Email"='{excel_email}' AND u."Verified" AND length(u."PasswordHash")=0''')=='1')
  candidates=good(new_rp,positions+'/'+c1+'/members?search=QA%20Excel%20'+tag)
  check('Imported active member appears in the appointment picker before first sign-in',candidates['total']==1 and candidates['items'][0]['accountLinked'])
  account_report=good(cp,job_path+'/accounts?status=issues')

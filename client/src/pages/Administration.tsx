@@ -35,12 +35,27 @@ export default function Administration() {
     queryKey: ["scope-options", w?.id],
     queryFn: () => api("/organizations?size=100"),
   });
+  const ici = useQuery({
+    queryKey: ["ici", w?.id, "/context"],
+    queryFn: () => api("/ici/context"),
+    enabled: form?.kind === "assignment" && !!w?.permissions.includes("ici.view"),
+  });
+  const role = roles.data?.find((r: any) => r.id === form?.roleId);
+  const office = ici.data?.definitions.find((d: any) => d.name === role?.name);
+  const scopes = office
+    ? (ici.data?.units || []).filter((o: any) => o.level === office.level)
+    : orgs.data?.items || [];
+  const scopeId = form?.orgId || (scopes.length === 1 ? scopes[0].id : "");
+  const needsCoverage = ["National Vice President", "National Secretary", "Office Bearers"].includes(role?.name);
+  const regionOptions = (ici.data?.units || []).filter((o: any) => o.level === "Region" && o.parentId === scopeId);
   async function save(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setBusy(true);
     try {
       const d = Object.fromEntries(new FormData(e.currentTarget));
-      if (form.kind === "assignment") await api("/assignments", "POST", d);
+      if (form.kind === "assignment") await api("/assignments", "POST", {
+        ...d, regionIds: needsCoverage ? new FormData(e.currentTarget).getAll("regionIds") : [],
+      });
       else
         await api(
           "/roles" + (form.id ? "/" + form.id : ""),
@@ -242,7 +257,8 @@ export default function Administration() {
                   </label>
                   <label>
                     Role
-                    <select name="roleId" required>
+                    <select name="roleId" required value={form.roleId || ""} onChange={e => setForm({ ...form, roleId: e.target.value, orgId: "" })}>
+                      <option value="">Choose role</option>
                       {roles.data?.map((r: any) => (
                         <option key={r.id} value={r.id}>
                           {impactRole(r.name)}
@@ -252,14 +268,26 @@ export default function Administration() {
                   </label>
                   <label>
                     Organizational scope
-                    <select name="orgId" required>
-                      {orgs.data?.items.map((o: any) => (
+                    <select name="orgId" required value={scopeId} onChange={e => setForm({ ...form, orgId: e.target.value })} disabled={!role || ici.isFetching}>
+                      <option value="">{office ? "Choose " + office.level.toLowerCase() + " scope" : "Choose organization"}</option>
+                      {scopes.map((o: any) => (
                         <option key={o.id} value={o.id}>
                           {o.name}
                         </option>
                       ))}
                     </select>
                   </label>
+                  {!!office?.portfolios.length && <label>Portfolio<select key={role.id} name="portfolio" required>
+                    <option value="">Choose portfolio</option>
+                    {office.portfolios.map((p: string) => <option key={p}>{p}</option>)}
+                  </select></label>}
+                  {role?.name === "National Vice President" && <label>Slot<select name="slot" required>
+                    <option value="">Choose slot</option>
+                    {[1, 2, 3, 4].map(n => <option key={n}>NVP {n}</option>)}
+                  </select></label>}
+                  {needsCoverage && <fieldset key={scopeId}><legend>Regional coverage</legend>
+                    {regionOptions.map((o: any) => <label className="checkbox" key={o.id}><input type="checkbox" name="regionIds" value={o.id} />{o.name}</label>)}
+                  </fieldset>}
                 </>
               ) : (
                 <>

@@ -58,6 +58,7 @@ const Audit = lazy(() => import("./pages/Audit"));
 const Profile = lazy(() => import("./pages/Profile"));
 const Auth = lazy(() => import("./pages/Auth"));
 const Members = lazy(() => import("./pages/Members"));
+const MembershipAlerts = lazy(() => import("./pages/MembershipAlerts"));
 const Networking = lazy(() => import("./pages/Networking"));
 const PublicActivityCertificate = lazy(() => import("./pages/CommunityGrowth").then(m=>({default:m.PublicActivityCertificate})));
 const PublicActivities = lazy(() => import("./pages/PublicActivities"));
@@ -658,6 +659,7 @@ export default function App() {
           <Route path="membership-insights" element={<MembershipInsights />} />
           <Route path="membership-insights/:workspace" element={<MembershipInsights />} />
           <Route path="membership-settings" element={<MembershipSettings />} />
+          <Route path="membership-alerts" element={<MembershipAlerts />} />
           <Route path="transfers" element={<MembershipOperations />} />
           <Route path="organizations" element={<OrganizationIntelligence />} />
           <Route path="international" element={<Organizations international />} />

@@ -5,6 +5,7 @@ namespace Clubs;
 
 public static class ImpactStructure
 {
+    public record RenameUnit(string Name, long Version);
     public static readonly string[] Kinds = ["National", "Region", "Club"];
     const string GuideKey = "impact.setup.completed";
 
@@ -38,6 +39,39 @@ public static class ImpactStructure
 
     public static void MapImpactStructure(this RouteGroupBuilder api)
     {
+        api.MapPatch("/organizations/{id:guid}/name", async (Guid id, RenameUnit input, Access a) =>
+        {
+            var w = await a.Workspace("organization.view");
+            var name = input.Name?.Trim();
+            Check(name?.Length is >= 2 and <= 200, "Enter a name from 2 to 200 characters.");
+            await using var tx = await a.Mutation(w);
+            var unit = await a.Visible(w).SingleOrDefaultAsync(o => o.Id == id && o.ParentId != null)
+                ?? throw new ApiError(404, "Organization not found in your scope.");
+            var level = await a.Db.Levels.Where(l => l.Id == unit.LevelId).Select(l => l.Name).SingleAsync();
+            Check(Kinds.Contains(level), "Choose a national unit, region, or club.");
+            var platform = (await a.User()).PlatformAdmin;
+            var role = await IciPolicy.Role(a, w);
+            var canRename = platform || (await a.Grants(w)).Contains("organization.update")
+                || role == "National President"
+                || role == "Regional President" && (unit.Id == w.OrgId || level == "Club")
+                || role == "Club President" && unit.Id == w.OrgId && level == "Club";
+            Check(canRename, "You do not have permission to rename this organization.", 403);
+            if (!platform && level == "Club")
+                Check(!await a.Db.ClubHealthConfigurations.AnyAsync(x => x.TenantId == w.TenantId && x.RequireClubChangeApproval),
+                    "Submit club changes through governance approval.", 409);
+            Check(unit.Version == input.Version, "Record changed. Refresh and try again.", 409);
+            if (unit.Name != name)
+            {
+                var before = unit.Name;
+                unit.Name = name!;
+                unit.Version++;
+                unit.UpdatedAt = DateTimeOffset.UtcNow;
+                await a.Log(w, "organization.rename", unit.Id.ToString(), System.Text.Json.JsonSerializer.Serialize(new { before, after = unit.Name }));
+                await a.Db.SaveChangesAsync();
+            }
+            await tx.CommitAsync();
+            return Results.Ok(new { unit.Id, unit.Name, unit.Version });
+        });
         api.MapGet("/structure", async (Access a) =>
         {
             var w = await a.Workspace("organization.view");

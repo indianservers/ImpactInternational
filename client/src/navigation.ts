@@ -24,6 +24,7 @@ const featureSections = [
     tab("Members", "/members", "members.view"), tab("Directory", "/directory", "directory.view"),
     tab("Applications", "/approvals", "members.approve"), tab("Transfers & requests", "/transfers", "members.transfer.approve"),
     tab("Bulk import", "/imports", "members.import"), tab("Insights", "/membership-insights", "members.view"),
+    tab("Membership Alerts", "/membership-alerts", "members.contacts.view"),
     tab("Settings", "/membership-settings", "members.workflow.manage"),
   ] },
   { id: "networking", label: "Networking", icon: Users, tabs: [

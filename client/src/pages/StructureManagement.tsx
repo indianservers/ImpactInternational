@@ -18,8 +18,12 @@ export default function StructureManagement({ kind, international = false }: { k
   const [form, setForm] = useState<UnitForm | null>(null), [detail, setDetail] = useState<Org | null>(null);
   const [error, setError] = useState<unknown>(), [busy, setBusy] = useState(false), [notice, setNotice] = useState("");
   const [parentSearch, setParentSearch] = useState("");
+  const [rename, setRename] = useState<Org | null>(null);
   const canCreate = me?.platformAdmin || w?.permissions.includes("organization.create");
   const canEdit = me?.platformAdmin || w?.permissions.includes("organization.update");
+  const canRename = (unit: Org) => !!unit.parentId && (canEdit || w?.role === "National President"
+    || w?.role === "Regional President" && (unit.id === w.orgId || kind === "Club")
+    || w?.role === "Club President" && unit.id === w.orgId);
   const level = structure.data?.levels.find(l => l.name === kind);
   const formLevel = structure.data?.levels.find(l => l.id === form?.levelId);
   const formKind = formLevel?.name || kind || "Unit";
@@ -65,6 +69,17 @@ export default function StructureManagement({ kind, international = false }: { k
         qc.invalidateQueries({ queryKey: [key] });
     } catch (e) { setError(e); } finally { setBusy(false); }
   }
+  async function saveName(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!rename) return;
+    setBusy(true); setError(null);
+    try {
+      await api("/organizations/" + rename.id + "/name", "PATCH", { name: rename.name, version: rename.version });
+      setRename(null);
+      setNotice("Name updated.");
+      await qc.invalidateQueries();
+    } catch (e) { setError(e); } finally { setBusy(false); }
+  }
   const previousKind = kind && unitKinds.indexOf(kind) > 0 ? unitKinds[unitKinds.indexOf(kind) - 1] : null;
   return <>
     <PageHeader eyebrow="ONE ORGANIZATION. A CLEAR STRUCTURE." title={kind ? "Manage " + unitPlural(kind).toLowerCase() : international ? "International headquarters" : "Impact International structure"}
@@ -72,7 +87,7 @@ export default function StructureManagement({ kind, international = false }: { k
       {kind && <div className="header-actions">{canCreate && <button onClick={() => create(kind)} disabled={!level}><Plus size={17} />Create {unitSingular(kind)}</button>}{kind === "Club" && w?.permissions.includes("clubs.view") && <Link className="button secondary" to="/app/clubs/directory">Directory & insights</Link>}</div>}
     </PageHeader>
     <ImpactSetupGuide />
-    <ErrorBox error={structure.error || (!form && error) || units.error} />
+    <ErrorBox error={structure.error || (!form && !rename && error) || units.error} />
     {notice && <div className="success" role="status">{notice}</div>}
     {!kind && international ? <><section className="panel impact-headquarters"><img src="/brand/impact-logo.webp" alt="" width="76" height="76" /><div><h2>Impact International</h2><p>Your single organization and the International level of the hierarchy.</p><p>Manage national units below this headquarters. International officers oversee the full structure.</p><div className="header-actions"><Link className="button" to="/app/national">Manage national units →</Link>{w?.permissions.includes('leadership.view')&&<Link className="button secondary" to="/app/leadership">International leadership</Link>}{w?.permissions.includes('settings.view')&&<Link to="/app/settings">Headquarters settings</Link>}</div></div></section>{structure.data?.root && w?.permissions.includes("leadership.view") && <section className="panel"><OfficeServiceHistory orgId={structure.data.root.id} organization={structure.data.root.name}/></section>}</> : !kind ? <>
       <div className="impact-unit-cards">{unitKinds.map(item => <section className="panel" key={item}><Network size={22} /><h2>{unitPlural(item)}</h2><strong>{structure.data?.counts[item] ?? "—"}</strong><p>{item === "National" ? "Within Impact International" : "Within your " + unitPlural(unitKinds[unitKinds.indexOf(item) - 1]).toLowerCase()}</p><Link to={unitPaths[item]}>Manage {unitPlural(item).toLowerCase()} →</Link>{canCreate && <Link className="button secondary" to={unitPaths[item] + "?create=1"}><Plus size={14} />Create {unitSingular(item)}</Link>}</section>)}</div>
@@ -81,9 +96,17 @@ export default function StructureManagement({ kind, international = false }: { k
       }} />
     </> : <section className="panel impact-unit-list">
       <div className="filter-bar"><label className="search-box"><Search size={16} /><input aria-label={"Search " + unitPlural(kind).toLowerCase()} placeholder={"Search " + unitSingular(kind) + " names or codes…"} value={search} onChange={e => setSearch(e.target.value)} /></label><select aria-label="Status" value={status} onChange={e => { setStatus(e.target.value); setPage(1); }}><option value="">All statuses</option>{["Active", "Pending", "Archived"].map(s => <option key={s}>{s}</option>)}</select></div>
-      {units.isPending ? <Skeleton /> : !units.data?.items.length ? <div className="empty"><h2>No {unitPlural(kind).toLowerCase()} yet</h2><p>{previousKind ? "Create a " + unitSingular(previousKind) + " first, then add its " + unitPlural(kind).toLowerCase() + "." : "Start by adding your first national unit under Impact International."}</p>{canCreate && <button onClick={() => create(kind)}>Create {unitSingular(kind)}</button>}{previousKind && <Link className="panel-link" to={unitPaths[previousKind]}>Manage {unitPlural(previousKind).toLowerCase()} →</Link>}</div> : <div className="table-scroll"><table><thead><tr><th>{kind}</th><th>{kind === "National" ? "International headquarters" : previousKind}</th><th>Location</th><th>Status</th><th>Actions</th></tr></thead><tbody>{units.data.items.map((unit: Org) => <tr key={unit.id}><td><button className="text-button" onClick={() => open(unit.id)}>{unit.name}</button><small>{unit.code}</small></td><td>{unit.parent}</td><td>{[unit.city, unit.country].filter(Boolean).join(", ") || "—"}</td><td><span className="badge">{unit.status}</span></td><td><div className="impact-unit-actions">{canEdit && <button className="secondary" onClick={() => open(unit.id, true)}><Pencil size={14} />Edit</button>}{kind === "Club" && <Link to={"/app/clubs/" + unit.id}>Club workspace →</Link>}</div></td></tr>)}</tbody></table></div>}
+      {units.isPending ? <Skeleton /> : !units.data?.items.length ? <div className="empty"><h2>No {unitPlural(kind).toLowerCase()} yet</h2><p>{previousKind ? "Create a " + unitSingular(previousKind) + " first, then add its " + unitPlural(kind).toLowerCase() + "." : "Start by adding your first national unit under Impact International."}</p>{canCreate && <button onClick={() => create(kind)}>Create {unitSingular(kind)}</button>}{previousKind && <Link className="panel-link" to={unitPaths[previousKind]}>Manage {unitPlural(previousKind).toLowerCase()} →</Link>}</div> : <div className="table-scroll"><table><thead><tr><th>{kind}</th><th>{kind === "National" ? "International headquarters" : previousKind}</th><th>Location</th><th>Status</th><th>Actions</th></tr></thead><tbody>{units.data.items.map((unit: Org) => <tr key={unit.id}><td><button className="text-button" onClick={() => open(unit.id)}>{unit.name}</button><small>{unit.code}</small></td><td>{unit.parent}</td><td>{[unit.city, unit.country].filter(Boolean).join(", ") || "—"}</td><td><span className="badge">{unit.status}</span></td><td><div className="impact-unit-actions">{canRename(unit) && <button className="secondary" onClick={async () => { try { setError(null); setRename(await api<Org>("/organizations/" + unit.id)); } catch (e) { setError(e); } }}>Rename</button>}{canEdit && <button className="secondary" onClick={() => open(unit.id, true)}><Pencil size={14} />Edit</button>}{kind === "Club" && <Link to={"/app/clubs/" + unit.id}>Club workspace →</Link>}</div></td></tr>)}</tbody></table></div>}
       {!!units.data?.total && <div className="pager"><span>{units.data.total} {unitPlural(kind).toLowerCase()} · Page {page}</span><button className="secondary" disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</button><button className="secondary" disabled={page * 10 >= units.data.total} onClick={() => setPage(page + 1)}>Next</button></div>}
     </section>}
+    {rename && <MemberDrawer title="Rename organization" eyebrow="IMPACT INTERNATIONAL STRUCTURE" onClose={() => setRename(null)}>
+      <form className="form-stack impact-unit-form" onSubmit={saveName}>
+        <ErrorBox error={error} />
+        <label>Organization name<input autoFocus required minLength={2} maxLength={200} value={rename.name}
+          onChange={e => setRename({ ...rename, name: e.target.value })} /></label>
+        <button disabled={busy}>{busy ? "Saving…" : "Save name"}</button>
+      </form>
+    </MemberDrawer>}
     {form && <MemberDrawer title={(form.id ? "Edit " : "Create ") + unitSingular(formKind)} eyebrow="IMPACT INTERNATIONAL STRUCTURE" onClose={() => setForm(null)}><form className="form-stack impact-unit-form" onSubmit={save}>
       <p>{formKind === "National" ? "This national unit reports to Impact International headquarters." : "Choose the " + parentLabel.toLowerCase() + " this " + unitSingular(formKind) + " belongs to."}</p>
       <ErrorBox error={error || parents.error} />

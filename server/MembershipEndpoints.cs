@@ -43,6 +43,32 @@ public static class MembershipEndpoints
     public static void MapMembership(this RouteGroupBuilder api)
     {
         api.MapMembershipHierarchy();
+        api.MapGet("/membership/alerts", async (MembershipService s, int page = 1) =>
+        {
+            var w = await s.Access.Workspace("members.view");
+            Check((await s.Access.Grants(w)).Contains("members.contacts.view"), "Member contact access required.", 403);
+            Check(page is >= 1 and <= 10000, "Invalid page.");
+            var memberships = await s.ReadableList(w);
+            var contacts = s.Db.PersonContacts.Where(c => (c.Kind == "Email" || c.Kind == "Phone")
+                && c.NormalizedValue != "" && memberships.Any(m => m.PersonId == c.PersonId));
+            var groups = contacts.GroupBy(c => new { c.Kind, c.NormalizedValue })
+                .Select(g => new { g.Key.Kind, value = g.Key.NormalizedValue, count = g.Select(c => c.PersonId).Distinct().Count() })
+                .Where(g => g.count > 1);
+            const int pageSize = 25;
+            var selected = await groups.OrderBy(g => g.Kind).ThenByDescending(g => g.count).ThenBy(g => g.value)
+                .Skip((page - 1) * pageSize).Take(pageSize).ToListAsync();
+            var items = new List<object>();
+            foreach (var group in selected)
+            {
+                var people = await s.Db.Persons.Where(p => contacts.Any(c => c.PersonId == p.Id
+                    && c.Kind == group.Kind && c.NormalizedValue == group.value))
+                    .Select(p => new { personId = p.Id, name = p.DisplayName, loginLinked = p.UserId != null,
+                        membershipId = memberships.Where(m => m.PersonId == p.Id).OrderBy(m => m.Id).Select(m => m.Id).First() })
+                    .OrderBy(p => p.name).ThenBy(p => p.personId).Take(50).ToListAsync();
+                items.Add(new { group.Kind, group.value, group.count, people });
+            }
+            return Results.Ok(new { items, total = await groups.CountAsync(), pageSize });
+        });
         api.MapGet(
             "/membership/catalog",
             async (MembershipService s, Guid? tenantId, string? search, int page = 1) =>

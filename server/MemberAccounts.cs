@@ -43,7 +43,7 @@ public static class MemberAccounts
             HAVING count(*) = 1 OR count(*) FILTER (WHERE is_primary) = 1
         ), inserted AS (
             INSERT INTO "Users" ("Id", "Email", "PasswordHash", "Verified", "PlatformAdmin", "FailedAttempts")
-            SELECT gen_random_uuid(), candidate.email, '', false, false, 0 FROM candidates candidate
+            SELECT gen_random_uuid(), candidate.email, '', true, false, 0 FROM candidates candidate
             WHERE candidate.email IS NOT NULL AND NOT EXISTS (
                 SELECT 1 FROM "PersonContacts" other
                 WHERE other."Kind" = 'Email' AND other."NormalizedValue" = candidate.email AND other."PersonId" <> candidate."Id"
