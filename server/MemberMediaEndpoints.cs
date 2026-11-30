@@ -16,7 +16,7 @@ public static class MemberMediaEndpoints
             var user = await s.Access.User();
             Check(member.Person.UserId == null || member.Person.UserId == user.Id,
                 "A linked member controls their own profile photo.", 403);
-            Check(file.Length is > 0 and <= 2097152, "Photo must be a PNG or JPEG smaller than 2 MB.");
+            Check(file.Length is > 0 and <= 200 * 1024, "Photo must be a PNG or JPEG up to 200 KB.");
             using var ms = new MemoryStream();
             await file.CopyToAsync(ms);
             var image = StripPhoto(ms.ToArray());
@@ -34,8 +34,8 @@ public static class MemberMediaEndpoints
                 {
                     var p = await s.OwnPerson();
                     Check(
-                        file.Length is > 0 and <= 2097152,
-                        "Photo must be a PNG or JPEG smaller than 2 MB."
+                        file.Length is > 0 and <= 200 * 1024,
+                        "Photo must be a PNG or JPEG up to 200 KB."
                     );
                     using var ms = new MemoryStream();
                     await file.CopyToAsync(ms);

@@ -195,13 +195,18 @@ export default function MemberProfile({membershipId,directoryMode}:{membershipId
         {d.canEditPerson && (
           <label className="photo-upload">
             <Upload size={15} />
-            Update photo
+            Update photo (up to 200 KB)
             <input
               type="file"
               accept="image/png,image/jpeg"
               onChange={async (e) => {
                 const f = e.target.files?.[0];
                 if (!f) return;
+                if (f.size > 200 * 1024) {
+                  setError(new Error("Choose a PNG or JPEG photo up to 200 KB."));
+                  e.target.value = "";
+                  return;
+                }
                 const data = new FormData();
                 data.append("file", f);
                 try {
