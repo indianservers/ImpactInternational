@@ -51,6 +51,7 @@ const featureSections = [
   ] },
   { id: "operations", label: "Operations", icon: Briefcase, tabs: [tab("Operations", "/operations", "operations.view")] },
   { id: "communications", label: "Communications", icon: Mail, tabs: [tab("Communications", "/communications", "communications.view")] },
+  { id: "announcements", label: "Announcements", icon: Mail, tabs: [tab("Announcements", "/announcements", "directory.view", "communications.view", presidentAnnouncementPermission)] },
   { id: "finance", label: "Finance", icon: Wallet, tabs: [tab("Finance", "/finance", "finance.self")] },
   { id: "cards", label: "ID cards", icon: CreditCard, tabs: [tab("Member ID cards", "/id-cards", "cards.issue", "cards.design", "cards.bulk"), tab("Bulk downloads", "/id-cards/bulk", "cards.bulk"), tab("My digital ID", "/my-id")] },
   { id: "intelligence", label: "Intelligence", icon: ChartNoAxesCombined, tabs: [tab("Intelligence", "/intelligence", "intelligence.assistant")] },
@@ -58,7 +59,7 @@ const featureSections = [
     tab("Roles & access", "/administration", "roles.view"), tab("Audit trail", "/audit", "audit.view"), tab("Impact settings", "/settings", "settings.view"), tab("Certifications", "/certifications", "settings.manage"), tab("Certified people", "/certified-people", "settings.manage"),
   ] },
   { id: "community", label: "My Impact community", icon: UserRound, tabs: [
-    tab("My membership", "/my-membership"), tab("Announcements", "/announcements", "directory.view"), tab("My certifications", "/my-certifications"), tab("Join a club", "/apply"), tab("Profile & security", "/profile"),
+    tab("My membership", "/my-membership"), tab("My club members", "/my-club-members"), tab("Member documents", "/member-documents"), tab("My certifications", "/my-certifications"), tab("Join a club", "/apply"), tab("Profile & security", "/profile"),
   ] },
 ];
 
@@ -71,6 +72,7 @@ const areaDefinitions = [
   { id: "organization", label: "Organization", icon: Network, groups: [["Structure & clubs", "organizations"], ["Decisions & records", "governance"]] },
   { id: "activities", label: "Activities", icon: CalendarDays, groups: [["Events", "events"], ["Meetings & projects", "operations"], ["Messages", "communications"]] },
   { id: "cards", label: "ID cards", icon: CreditCard, groups: [["ID cards", "cards"]] },
+  { id: "announcements", label: "Announcements", icon: Mail, groups: [["Announcements", "announcements"]] },
   { id: "tools", label: "Finance", icon: Wallet, groups: [["Finance", "finance"]] },
   { id: "intelligence", label: "Intelligence", icon: ChartNoAxesCombined, groups: [["Intelligence", "intelligence"]] },
   { id: "administration", label: "Settings & access", icon: Settings, groups: [["Access & audit", "administration"], ["Module settings", "configuration"]] },

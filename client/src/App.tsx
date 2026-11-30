@@ -37,7 +37,7 @@ import { LanguagePicker, useLanguage } from "./i18n";
 import { impact, impactRole, ImpactDocumentTitle, ImpactPageContext } from "./brand";
 import { api, type Workspace } from "./api";
 // Lazy pages keep the same context even when this shell is hot-reloaded.
-import { WorkspaceContext as Context } from "./WorkspaceContext";
+import { WorkspaceContext as Context, useWorkspace } from "./WorkspaceContext";
 export { useWorkspace } from "./WorkspaceContext";
 const IdCards = lazy(() => import("./cards/IdCards"));
 const MyIdCard = lazy(() =>
@@ -66,6 +66,12 @@ const Community = lazy(() => import("./pages/Community"));
 const PersonMemberProfile = lazy(() => import("./pages/PersonMemberProfile"));
 const MemberProfile = lazy(() => import("./pages/MemberProfile"));
 const MemberPortal = lazy(() => import("./pages/MemberPortal"));
+const MyClubMembers = lazy(() => import("./pages/MemberPortal").then(m => ({ default: m.MyClubMembers })));
+const MemberDocuments = lazy(() => import("./pages/MemberPortal").then(m => ({ default: m.MemberDocuments })));
+function MemberDirectory() {
+  const { w } = useWorkspace();
+  return w?.role === "Club Member" ? <MyClubMembers /> : <Members directory />;
+}
 const MembershipApplications = lazy(
   () => import("./pages/MembershipApplications"),
 );
@@ -126,7 +132,7 @@ const Operations = lazy(() => import("./pages/Operations"));
 const VerifyCertificate = lazy(() =>
   import("./pages/Operations").then((m) => ({ default: m.VerifyCertificate })),
 );
-const primaryNavigation = new Set(["home", "people", "networking", "leadership", "activities", "cards"]);
+const primaryNavigation = new Set(["home", "people", "networking", "leadership", "activities", "cards", "announcements"]);
 const DelegatedPositions = lazy(() => import("./pages/DelegatedPositions"));
 const IciWorkspace = lazy(() => import("./pages/IciWorkspace"));
 const CertifiedPeople = lazy(() => import("./pages/CertifiedPeople"));
@@ -134,6 +140,7 @@ const MyCertifications = lazy(() => import("./pages/CertifiedPeople").then(m=>({
 const Certifications = lazy(() => import("./pages/Certifications"));
 const Communications = lazy(() => import("./pages/Communications"));
 const PresidentAnnouncements = lazy(() => import("./pages/PresidentAnnouncements"));
+const AnnouncementBanner = lazy(() => import("./pages/PresidentAnnouncements").then(m => ({ default: m.AnnouncementBanner })));
 const Events = lazy(() => import("./pages/Events"));
 const EventWizard = lazy(() =>
   import("./pages/Events").then((m) => ({ default: m.EventWizard })),
@@ -472,11 +479,14 @@ function Shell() {
           <main>
             <ImpactPageContext />
             <ErrorBox error={error} />
+            {location.pathname !== "/app/announcements" && <Suspense fallback={null}><AnnouncementBanner /></Suspense>}
             {!w &&
             ![
               "/app/my-certifications",
               "/app/profile",
               "/app/my-membership",
+              "/app/my-club-members",
+              "/app/member-documents",
               "/app/my-id",
               "/app/events",
               "/app/my-events",
@@ -647,12 +657,14 @@ export default function App() {
           <Route index element={<WorkspaceHome />} />
           <Route path="platform-dashboard" element={<PlatformAdminDashboard />} />
           <Route path="members" element={<Members />} />
-          <Route path="directory" element={<Members directory />} />
+          <Route path="directory" element={<MemberDirectory />} />
           <Route path="networking/*" element={<Networking />} />
           <Route path="community/*" element={<Community />} />
           <Route path="members/:id" element={<MemberProfile />} />
           <Route path="people/:personId" element={<PersonMemberProfile />} />
           <Route path="my-membership" element={<MemberPortal />} />
+          <Route path="my-club-members" element={<MyClubMembers />} />
+          <Route path="member-documents" element={<MemberDocuments />} />
           <Route path="apply" element={<MembershipApplications />} />
           <Route path="approvals" element={<MembershipApplications review />} />
           <Route path="imports" element={<MemberImports />} />

@@ -9,6 +9,8 @@ import { useLanguage } from "../i18n";
 export default function Profile() {
     const { t } = useLanguage();
     const [section, setSection] = useState("Profile");
+    const [editingProfile, setEditingProfile] = useState(false);
+    const [savingProfile, setSavingProfile] = useState(false);
     const { me, w } = useWorkspace(), qc = useQueryClient();
     const [error, setError] = useState<unknown>(), [message, setMessage] = useState("");
     const memberProfile = useQuery({ queryKey: ["my-membership"], queryFn: () => api("/membership/me") });
@@ -19,14 +21,21 @@ export default function Profile() {
     async function submit(e: React.FormEvent<HTMLFormElement>, path: string, method: string) {
         e.preventDefault();
         setError(null);
+        setMessage("");
+        const isProfile = path === "/users/profile";
+        if (isProfile) setSavingProfile(true);
         try {
             await api(path, method, Object.fromEntries(new FormData(e.currentTarget)));
+            await qc.invalidateQueries({ queryKey: ["me"] });
+            if (isProfile) setEditingProfile(false);
             setMessage("Your account has been updated.");
-            qc.invalidateQueries({ queryKey: ["me"] });
             qc.invalidateQueries({ queryKey: ["sessions"] });
         }
         catch (e) {
             setError(e);
+        }
+        finally {
+            if (isProfile) setSavingProfile(false);
         }
     }
     return (<>
@@ -38,8 +47,11 @@ export default function Profile() {
       <SectionTabs id="account" label="Account settings" tabs={["Profile", "Password", "Sessions", "Certifications", ...(w?.permissions.includes("ici.view") ? ["Career & bank"] : [])]} value={section} onChange={setSection}/>
       <div className="account-panels">
         <section className="panel" role="tabpanel" id="account-panel-0" aria-labelledby="account-tab-0" hidden={section !== "Profile"}>
-          <h2>{t("Your profile")}</h2>
-          <form className="form-stack" onSubmit={(e) => submit(e, "/users/profile", "PUT")}>
+          <div className="section-heading">
+            <h2>{t("Your profile")}</h2>
+            {!editingProfile && <button type="button" className="secondary" onClick={() => { setError(null); setMessage(""); setEditingProfile(true); }}>Edit profile</button>}
+          </div>
+          {editingProfile ? <form className="form-stack" onSubmit={(e) => submit(e, "/users/profile", "PUT")}>
             <label>{t("Full name")}<input name="name" defaultValue={me.name} required minLength={2}/>
             </label>
             <label>{t("Email")}<input value={me.email} readOnly/>
@@ -59,8 +71,20 @@ export default function Profile() {
                 <option value="dark">{t("Dark")}</option>
               </select>
             </label>
-            <button>{t("Save profile")}</button>
-          </form>
+            <div className="header-actions">
+              <button disabled={savingProfile}>{savingProfile ? "Saving…" : t("Save profile")}</button>
+              <button type="button" className="secondary" disabled={savingProfile} onClick={() => { setError(null); setEditingProfile(false); }}>Cancel</button>
+            </div>
+          </form> : <dl>
+            {[
+              [t("Full name"), me.name],
+              [t("Email"), me.email],
+              [t("Phone"), me.phone],
+              [t("Content language preference"), me.locale === "te" ? "తెలుగు" : t(me.locale === "hi" ? "Hindi" : "English")],
+              [t("Personal time zone"), me.timeZone || "UTC"],
+              [t("Theme"), t(me.theme === "dark" ? "Dark" : "Light")],
+            ].map(([label, value]) => <div className="context-row" key={label}><dt>{label}</dt><dd>{value || "—"}</dd></div>)}
+          </dl>}
         </section>
         <section className="panel" role="tabpanel" id="account-panel-1" aria-labelledby="account-tab-1" hidden={section !== "Password"}>
           <h2>{t("Change password")}</h2>

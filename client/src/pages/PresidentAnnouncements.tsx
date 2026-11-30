@@ -20,16 +20,37 @@ type Announcement = {
   acknowledged: boolean;
 };
 
+function useAnnouncementInbox() {
+  const { w, me } = useWorkspace();
+  const key = ["member-announcements", w?.id, me?.id];
+  const inbox = useQuery<Announcement[]>({
+    queryKey: key,
+    queryFn: () => api("/communications/announcements"),
+    enabled: !!w?.permissions.some(p => ["directory.view", "communications.view", presidentAnnouncementPermission].includes(p)),
+    staleTime: 30_000,
+  });
+  return { key, inbox };
+}
+
+export function AnnouncementBanner() {
+  const { inbox } = useAnnouncementInbox();
+  const unread = inbox.data?.filter(notice => notice.acknowledgment ? !notice.acknowledged : !notice.seen) ?? [];
+  if (!unread.length) return null;
+  return <aside className="panel president-notice" aria-label="Unread announcements">
+    <header><div><small>{unread[0].organization} · New announcement</small>
+      <h3>{unread[0].title}</h3></div><Bell size={20} aria-hidden="true" /></header>
+    <p>{unread[0].body}</p>
+    <Link className="button secondary" to="/app/announcements">
+      Open announcements{unread.length > 1 ? ` (${unread.length} unread)` : ""}
+    </Link>
+  </aside>;
+}
+
 export default function PresidentAnnouncements() {
   const { w } = useWorkspace();
   const client = useQueryClient();
   const canSend = w?.permissions.includes(presidentAnnouncementPermission) || w?.permissions.includes("communications.send");
-  const key = ["member-announcements", w?.id];
-  const inbox = useQuery<Announcement[]>({
-    queryKey: key,
-    queryFn: () => api("/communications/announcements"),
-    enabled: !!w,
-  });
+  const { key, inbox } = useAnnouncementInbox();
   const markRead = useMutation({
     mutationFn: (id: string) => api("/communications/announcements/" + id + "/acknowledge", "POST", {}),
     onSuccess: () => client.invalidateQueries({ queryKey: key }),

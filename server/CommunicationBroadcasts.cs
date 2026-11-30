@@ -413,7 +413,7 @@ public static partial class CommunicationEndpoints
             "/announcements",
             async (CommunicationService s) =>
             {
-                var w = await s.A.WorkspaceAny("communications.view", "directory.view");
+                var w = await s.A.WorkspaceAny("communications.view", "directory.view", LeaderCommunications.MemberAnnouncements);
                 var u = await s.A.User();
                 return await s
                     .Db.CommunicationBroadcasts.Where(b =>
@@ -468,7 +468,7 @@ public static partial class CommunicationEndpoints
             "/announcements/{id:guid}/acknowledge",
             async (Guid id, CommunicationService s) =>
             {
-                var w = await s.A.WorkspaceAny("communications.view", "directory.view");
+                var w = await s.A.WorkspaceAny("communications.view", "directory.view", LeaderCommunications.MemberAnnouncements);
                 var u = await s.A.User();
                 var b = await s.Db.CommunicationBroadcasts.SingleOrDefaultAsync(b =>
                     b.Id == id

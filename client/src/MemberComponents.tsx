@@ -145,7 +145,7 @@ export function ClubCategoryFields({
     </>
   );
 }
-export function PersonEditor({ person, onSave, onCancel, busy = false, submitLabel = "Save profile", initialTab = "Personal" }: any) {
+export function PersonEditor({ person, onSave, onCancel, busy = false, submitLabel = "Save profile", initialTab = "Personal", selfService = false }: any) {
   const [tab, setTab] = useState(initialTab);
   const [form, setForm] = useState<any>(() => ({
     legalName: person?.legalName || person?.name || "",
@@ -466,7 +466,8 @@ export function PersonEditor({ person, onSave, onCancel, busy = false, submitLab
               ["workLocation", "Work location"],
               ["website", "Website"],
               ["networking", "Networking preferences"],
-            ].map(([k, l]) => input(k, l, k === "website" ? "url" : "text"))}
+            ].filter(([key]) => !selfService || key !== "designation")
+              .map(([k, l]) => input(k, l, k === "website" ? "url" : "text"))}
           </div>
           <BusinessProfileFields value={form} onChange={(patch) => setForm({ ...form, ...patch })} />
           {[

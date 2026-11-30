@@ -15,7 +15,7 @@ import {
   UserRound,
   CalendarDays,
 } from "lucide-react";
-import { api } from "../api";
+import { api, apiForm } from "../api";
 import { PageHeader, Skeleton, ErrorBox, useWorkspace } from "../App";
 import {
   MemberStatus,
@@ -24,6 +24,72 @@ import {
   PrivacyEditor,
 } from "../MemberComponents";
 import { TransferForm } from "./MemberProfile";
+export function MemberDocuments() {
+  const { w, me } = useWorkspace();
+  const qc = useQueryClient();
+  const key = ["member-documents", w?.id, me?.id];
+  const q = useQuery({ queryKey: key, queryFn: () => api("/membership/documents") });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>();
+  const [published, setPublished] = useState(false);
+  return <>
+    <PageHeader title="Member documents" description="Read the oath, Code of Conduct, and official membership policies." />
+    <section className="panel">
+      <ErrorBox error={q.error} />
+      {q.isPending ? <Skeleton /> : q.data?.items.length ?
+        <ul>{q.data.items.map((document: { id: string; title: string; kind: string }) =>
+          <li key={document.id}><a href={"/api/v1/membership/documents/" + document.id}>{document.title}</a> · {document.kind}</li>
+        )}</ul> : !q.error && <p>No member documents have been published.</p>}
+    </section>
+    {w && (me?.platformAdmin || w.role === "National President") && <section className="panel">
+      <h2>Publish a document</h2>
+      <p>All members in this association can download a published document.</p>
+      <ErrorBox error={error} />
+      {published && <p role="status">Document published.</p>}
+      <form className="form-stack" onSubmit={async e => {
+        e.preventDefault();
+        const form = e.currentTarget;
+        setBusy(true);
+        setError(null);
+        setPublished(false);
+        try {
+          await apiForm("/membership/documents", new FormData(form));
+          form.reset();
+          setPublished(true);
+          await qc.invalidateQueries({ queryKey: key });
+        } catch (failure) {
+          setError(failure);
+        } finally {
+          setBusy(false);
+        }
+      }}>
+        <label>Title<input name="title" required maxLength={200} /></label>
+        <label>Category<select name="kind">{["Oath taking", "Code of Conduct", "Policy", "Other"].map(kind => <option key={kind}>{kind}</option>)}</select></label>
+        <label>PDF up to 5 MB<input required type="file" name="file" accept="application/pdf,.pdf" /></label>
+        <button disabled={busy}>{busy ? "Publishing…" : "Publish to members"}</button>
+      </form>
+    </section>}
+  </>;
+}
+export function MyClubMembers() {
+  const { me, w } = useWorkspace();
+  const [page, setPage] = useState(1);
+  const q = useQuery({
+    queryKey: ["my-club-members", me?.id, w?.id, page],
+    queryFn: () => api("/membership/my-club-members?page=" + page),
+  });
+  return <>
+    <PageHeader title="My club members" description="Names of active members in your clubs." />
+    <section className="panel">
+      <ErrorBox error={q.error} />
+      {q.isPending ? <Skeleton /> : q.data?.names.length ?
+        <ul>{q.data.names.map((name: string, index: number) => <li key={index}>{name}</li>)}</ul> :
+        !q.error && <p>No other active club members to display.</p>}
+      <button disabled={page === 1 || q.isPending} onClick={() => setPage(page - 1)}>Previous</button>{" "}
+      <button disabled={!q.data?.hasMore || q.isPending} onClick={() => setPage(page + 1)}>Next</button>
+    </section>
+  </>;
+}
 export default function MemberPortal() {
   const { me, w } = useWorkspace(),
     qc = useQueryClient();
@@ -359,6 +425,7 @@ export default function MemberPortal() {
           <ErrorBox error={error} />
           {drawer === "profile" ? (
             <PersonEditor
+              selfService
               person={p || { name: me.name }}
               busy={busy}
               onCancel={() => setDrawer("")}

@@ -6,8 +6,61 @@ namespace Clubs;
 
 public static class GovernanceDocuments
 {
+    private const string MemberLibrary = "Member documents";
+
+    private static IQueryable<GovernanceDocument> Published(Access a, Guid userId) =>
+        a.Db.GovernanceDocuments.Where(d => d.Folder == MemberLibrary && d.Status == "Available"
+            && (a.BoundTenant == null || d.TenantId == a.BoundTenant)
+            && (a.Db.Users.Any(u => u.Id == userId && u.PlatformAdmin)
+                || a.Db.Memberships.Any(m => m.TenantId == d.TenantId && m.Person.UserId == userId)));
+
     public static void MapGovernanceDocuments(this RouteGroupBuilder api)
     {
+        api.MapGet("/membership/documents", async (Access a) =>
+        {
+            var user = await a.User();
+            var items = await Published(a, user.Id).OrderByDescending(d => d.At)
+                .Select(d => new { d.Id, d.Title, d.Kind, d.FileName }).ToListAsync();
+            return new { items };
+        });
+        api.MapGet("/membership/documents/{id:guid}", async (Guid id, Access a) =>
+        {
+            var user = await a.User();
+            var document = await Published(a, user.Id).SingleOrDefaultAsync(d => d.Id == id);
+            Check(document != null, "Member document unavailable.", 404);
+            return Results.File(document!.Content, document.ContentType, document.FileName);
+        });
+        api.MapPost("/membership/documents", async (IFormFile file, [FromForm] string title,
+            [FromForm] string kind, Access a) =>
+        {
+            var user = await a.User();
+            var w = await a.Workspace("organization.view");
+            Check(user.PlatformAdmin || await IciPolicy.Role(a, w) == "National President",
+                "Only the National President or a platform admin can publish member documents.", 403);
+            title = title.Trim();
+            Check(title.Length is > 0 and <= 200 && file.Length is > 0 and <= 5242880
+                && kind is "Oath taking" or "Code of Conduct" or "Policy" or "Other",
+                "Enter a document title and category and upload a PDF up to 5 MB.");
+            using var buffer = new MemoryStream();
+            await file.CopyToAsync(buffer);
+            var bytes = buffer.ToArray();
+            var name = Path.GetFileName(file.FileName);
+            Check(MemberMediaEndpoints.FileType(bytes) == "application/pdf"
+                && string.Equals(Path.GetExtension(name), ".pdf", StringComparison.OrdinalIgnoreCase),
+                "Upload a PDF file.");
+            var document = new GovernanceDocument
+            {
+                TenantId = w.TenantId, OrgId = w.OrgId, UploaderId = user.Id,
+                Folder = MemberLibrary, Title = title, Kind = kind, FileName = name,
+                ContentType = "application/pdf", Content = bytes,
+                Sha256 = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)),
+            };
+            a.Db.GovernanceDocuments.Add(document);
+            await a.Log(w, "membership.document.publish", document.Id.ToString(), kind);
+            await a.Db.SaveChangesAsync();
+            return Results.Ok(new { document.Id });
+        }).DisableAntiforgery();
+
         api.MapGet(
             "/governance/documents",
             async (

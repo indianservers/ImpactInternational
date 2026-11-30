@@ -758,6 +758,7 @@ export default function MemberProfile({membershipId,directoryMode}:{membershipId
         >
           <ErrorBox error={error} />
           <PersonEditor
+            selfService={own}
             person={p}
             initialTab={tab === "Business profile" ? "Professional" : "Personal"}
             busy={busy}

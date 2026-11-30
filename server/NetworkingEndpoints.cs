@@ -62,7 +62,7 @@ public static class NetworkingEndpoints
             Check((input.BusinessSubcategory?.Length ?? 0) <= 200 && (input.BusinessDescription?.Length ?? 0) <= 2000, "Business subcategory is limited to 200 characters and description to 2,000.");
             var businessTags = input.BusinessTags == null ? null : Tags(input.BusinessTags);
             var skills = Tags(input.Skills); var interests = Tags(input.Interests); var expertise = Tags(input.Expertise);
-            p.Company = input.Company.Trim(); p.Designation = input.Designation.Trim(); p.Industry = input.Industry.Trim(); p.Profession = input.Profession.Trim();
+            p.Company = input.Company.Trim(); p.Industry = input.Industry.Trim(); p.Profession = input.Profession.Trim();
             p.BusinessCategory = input.BusinessCategory.Trim(); p.WorkLocation = input.WorkLocation.Trim(); p.Website = input.Website.Trim(); p.Networking = input.Networking.Trim();
             if (input.BusinessSubcategory != null) p.BusinessSubcategory = input.BusinessSubcategory.Trim();
             if (input.BusinessDescription != null) p.BusinessDescription = input.BusinessDescription.Trim();
@@ -119,14 +119,15 @@ public static class NetworkingEndpoints
         });
         api.MapGet("/networking/people/{id:guid}", async (Guid id, MembershipService s) => {
             var w = await s.Access.Workspace(View); Check(await Visible(s.Db, w.TenantId).AnyAsync(p => p.Id == id), "Networking profile is unavailable.", 404);
+            var showContacts = await IciPolicy.Role(s.Access, w) != "Club Member";
             var p = await s.People.SingleAsync(p => p.Id == id); var clubs = await Active(s.Db, w.TenantId).Where(m => m.PersonId == id).Select(m => new { m.Club.Name }).Distinct().ToListAsync();
             return new { p.Id, name = p.DisplayName, p.Company, p.Designation, p.Industry, p.Profession, p.BusinessCategory, p.BusinessSubcategory, p.BusinessDescription,
                 businessTags = p.Tags.Where(t => t.Kind == "Business").Select(t => t.Value).ToArray(), p.WorkLocation, p.Website, p.Networking,
                 city = Location(p), state = p.Addresses.OrderByDescending(a => a.Type == "Office").Select(a => a.State).FirstOrDefault(),
                 country = p.Addresses.OrderByDescending(a => a.Type == "Office").Select(a => a.Country).FirstOrDefault(), clubs,
                 skills = p.Tags.Where(t => t.Kind == "Skill").Select(t => t.Value), interests = p.Tags.Where(t => t.Kind == "Interest").Select(t => t.Value), expertise = p.Tags.Where(t => t.Kind == "Expertise").Select(t => t.Value),
-                email = p.Privacy.DisplayEmail ? p.Contacts.Where(c => c.Kind == "Email").Select(c => c.Value).FirstOrDefault() : null,
-                phone = p.Privacy.DisplayPhone ? p.Contacts.Where(c => c.Kind == "Phone").Select(c => c.Value).FirstOrDefault() : null,
+                email = showContacts && p.Privacy.DisplayEmail ? p.Contacts.Where(c => c.Kind == "Email").Select(c => c.Value).FirstOrDefault() : null,
+                phone = showContacts && p.Privacy.DisplayPhone ? p.Contacts.Where(c => c.Kind == "Phone").Select(c => c.Value).FirstOrDefault() : null,
                 canRequest = p.UserId != null && p.UserId != w.UserId && p.Privacy.AllowContactRequests };
         });
         api.MapGet("/networking/people/{id:guid}/photo", async (Guid id, Access a) => {

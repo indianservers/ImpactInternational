@@ -43,6 +43,24 @@ public static class MembershipEndpoints
     public static void MapMembership(this RouteGroupBuilder api)
     {
         api.MapMembershipHierarchy();
+        api.MapGet("/membership/my-club-members", async (MembershipService s, int page = 1) =>
+        {
+            var user = await s.Access.User();
+            var tenant = s.Access.BoundTenant;
+            var now = DateTimeOffset.UtcNow;
+            var active = s.Db.Memberships.Where(m => m.Status == "Active"
+                && (m.EndsAt == null || m.EndsAt > now)
+                && (tenant == null || m.TenantId == tenant));
+            var ownClubs = active.Where(m => m.Person.UserId == user.Id).Select(m => m.ClubId);
+            var names = active.Where(m => ownClubs.Contains(m.ClubId) && m.Person.UserId != user.Id)
+                .Select(m => new { m.PersonId, m.Person.DisplayName }).Distinct()
+                .OrderBy(m => m.DisplayName).ThenBy(m => m.PersonId);
+            const int pageSize = 50;
+            page = Math.Clamp(page, 1, 10000);
+            var rows = await names.Skip((page - 1) * pageSize).Take(pageSize + 1)
+                .Select(m => m.DisplayName).ToArrayAsync();
+            return Results.Ok(new { names = rows.Take(pageSize), hasMore = rows.Length > pageSize });
+        });
         api.MapGet("/membership/alerts", async (MembershipService s, int page = 1) =>
         {
             var w = await s.Access.Workspace("members.view");
@@ -259,6 +277,8 @@ public static class MembershipEndpoints
                     404
                 );
                 var grants = w == null ? [] : await s.Access.Grants(w);
+                Check(own || !directory || await IciPolicy.Role(s.Access, w!) != "Club Member",
+                    "Use My club members to view member names.", 403);
                 var p = await s.People.SingleAsync(x => x.Id == m.PersonId);
                 var visible = own ? s.Own(u.Id) : s.Readable(w!);
                 var membershipIds = visible.Where(x => x.PersonId == p.Id).Select(x => x.Id);
@@ -456,6 +476,12 @@ public static class MembershipEndpoints
                 var m = await s.Find(id, directory ? "directory.view" : "members.view");
                 var u = await s.Access.User();
                 Check(
+                    !directory || m.Person.UserId == u.Id ||
+                    await IciPolicy.Role(s.Access, await s.Access.Workspace("directory.view")) != "Club Member",
+                    "Photo is private.",
+                    404
+                );
+                Check(
                     m.Person.UserId == u.Id || m.Person.Privacy.PhotoVisible
                         || !directory && (await s.Access.Grants(await s.Access.Workspace("members.view"))).Contains("members.personal.view"),
                     "Photo is private.",
@@ -485,7 +511,7 @@ public static class MembershipEndpoints
                 await using var tx = await s.Db.Database.BeginTransactionAsync();
                 var p = await s.OwnPerson();
                 await s.Lock(p.Id);
-                await s.UpdatePerson(p, r);
+                await s.UpdatePerson(p, r with { Designation = p.Designation });
                 foreach (var m in await s.Own((await s.Access.User()).Id).ToListAsync())
                     s.Activity(m, (await s.Access.User()).Id, "profile.updated");
                 await s.Db.SaveChangesAsync();
@@ -1084,6 +1110,8 @@ public static class MembershipEndpoints
     )
     {
         var w = await s.Access.Workspace(directory ? "directory.view" : "members.view");
+        Check(!directory || await IciPolicy.Role(s.Access, w) != "Club Member",
+            "Use My club members to view member names.", 403);
         var grants = await s.Access.Grants(w);
         var q = (await s.ReadableList(w)).AsNoTracking();
         q = await RegionalDirectory.Filter(s, w, q, regionId);
