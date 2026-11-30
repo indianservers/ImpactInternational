@@ -126,7 +126,7 @@ const Operations = lazy(() => import("./pages/Operations"));
 const VerifyCertificate = lazy(() =>
   import("./pages/Operations").then((m) => ({ default: m.VerifyCertificate })),
 );
-const primaryNavigation = new Set(["home", "people", "networking", "leadership", "activities"]);
+const primaryNavigation = new Set(["home", "people", "networking", "leadership", "activities", "cards"]);
 const DelegatedPositions = lazy(() => import("./pages/DelegatedPositions"));
 const IciWorkspace = lazy(() => import("./pages/IciWorkspace"));
 const CertifiedPeople = lazy(() => import("./pages/CertifiedPeople"));

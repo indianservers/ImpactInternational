@@ -595,8 +595,11 @@ public class MembershipService(
             $"SELECT pg_advisory_xact_lock(hashtext({id.ToString()}))"
         );
 
-    public static string FormatNumber(long sequence) =>
-        "ICI-" + sequence.ToString("D4", System.Globalization.CultureInfo.InvariantCulture);
+    public static string FormatNumber(long sequence)
+    {
+        Check(sequence is >= 1 and <= 9999, "The four-digit ICI membership ID range is exhausted.", 409);
+        return "ICI-" + sequence.ToString("D4", System.Globalization.CultureInfo.InvariantCulture);
+    }
 
     public async Task<string> Number() =>
         FormatNumber(

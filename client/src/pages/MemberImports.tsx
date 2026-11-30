@@ -18,6 +18,7 @@ import { MemberStatus, ClubCategoryFields } from "../MemberComponents";
 export default function MemberImports() {
   const qc = useQueryClient();
   const [mode, setMode] = useState<"members"|"dues">("members");
+  const [useRowClubCodes, setUseRowClubCodes] = useState(false);
   const [target, setTarget] = useState<any>({ clubId: "", categoryId: "" }),
     [file, setFile] = useState<File | null>(null),
     [id, setId] = useState(""),
@@ -114,7 +115,7 @@ export default function MemberImports() {
                   if (!file) throw new Error("Choose an import file.");
                   const data = new FormData();
                   data.append("file", file);
-                  data.append("clubId", target.clubId);
+                  if (!useRowClubCodes) data.append("clubId", target.clubId);
                   data.append("categoryId", target.categoryId);
                   data.append("requestKey", crypto.randomUUID());
                   const r = await apiForm("/membership/imports", data);
@@ -135,8 +136,14 @@ export default function MemberImports() {
                 }
               }}
             >
+              <label>
+                <input type="checkbox" checked={useRowClubCodes}
+                  onChange={(e) => setUseRowClubCodes(e.target.checked)} />
+                Use the club code on each row
+              </label>
               <ClubCategoryFields
                 {...target}
+                omitClubPicker={useRowClubCodes}
                 onChange={(v: any) => setTarget({ ...target, ...v })}
               />
               <label>

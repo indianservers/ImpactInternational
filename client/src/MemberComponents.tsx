@@ -88,6 +88,7 @@ export function ClubCategoryFields({
   tenantId,
   excludeClub,
   fixedTenant,
+  omitClubPicker = false,
 }: any) {
   const { t } = useLanguage();
   const { w } = useWorkspace();
@@ -119,7 +120,7 @@ export function ClubCategoryFields({
   return (
     <>
       {publicCatalog && !fixedTenant && <label>Organization<input value="Impact International" readOnly /></label>}
-      <MembershipLocationPicker clubId={clubId} onChange={onChange} publicCatalog={publicCatalog} tenantId={association} excludeClub={excludeClub} />
+      {!omitClubPicker && <MembershipLocationPicker clubId={clubId} onChange={onChange} publicCatalog={publicCatalog} tenantId={association} excludeClub={excludeClub} />}
       <div className="form-grid">
         <label>
           {t("Membership category")}

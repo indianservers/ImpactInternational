@@ -204,7 +204,7 @@ public static class MembershipImport
                 "/membership/imports",
                 async (
                     IFormFile file,
-                    [Microsoft.AspNetCore.Mvc.FromForm] Guid clubId,
+                    [Microsoft.AspNetCore.Mvc.FromForm] Guid? clubId,
                     [Microsoft.AspNetCore.Mvc.FromForm] Guid categoryId,
                     [Microsoft.AspNetCore.Mvc.FromForm] string requestKey,
                     MembershipService s
@@ -215,12 +215,18 @@ public static class MembershipImport
                         requestKey.Length is >= 8 and <= 100,
                         "An import idempotency key is required."
                     );
+                    var scopeOrgId = clubId ?? w.OrgId;
                     Check(
-                        await s.Access.Visible(w).AnyAsync(x => x.Id == clubId),
+                        await s.Access.Visible(w).AnyAsync(x => x.Id == scopeOrgId),
                         "Club outside scope.",
                         403
                     );
-                    await s.Club(clubId, w.TenantId);
+                    if (clubId.HasValue)
+                        await s.Club(scopeOrgId, w.TenantId);
+                    else
+                        Check(!await s.Access.Visible(w).AnyAsync(x => x.Id == scopeOrgId
+                            && s.Db.Levels.Any(l => l.Id == x.LevelId && l.IsClub)),
+                            "Choose a default club when importing from a club workspace.");
                     await s.Category(categoryId, w.TenantId);
                     Check(file.Length is > 0 and <= 10485760, "File must be 10 MB or smaller.");
                     using var ms = new MemoryStream();
@@ -239,7 +245,7 @@ public static class MembershipImport
                     {
                         Check(
                             previous.Hash == hash
-                                && previous.ClubId == clubId
+                                && previous.ClubId == scopeOrgId
                                 && previous.CategoryId == categoryId,
                             "This idempotency key belongs to another import.",
                             409
@@ -267,7 +273,7 @@ public static class MembershipImport
                         TenantId = w.TenantId,
                         ScopeAssignmentId = w.Id,
                         CreatorId = w.UserId,
-                        ClubId = clubId,
+                        ClubId = scopeOrgId,
                         CategoryId = categoryId,
                         FileName = Path.GetFileName(file.FileName),
                         Payload = payload,

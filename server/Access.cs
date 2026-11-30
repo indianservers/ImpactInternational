@@ -166,6 +166,8 @@ public class Access(Db db, IHttpContextAccessor ctx)
         if(role is not "Association Super Admin" and not "Main Admin")grants=grants.Where(p=>!p.StartsWith("communications.")).ToArray();
         if (LeaderCommunications.PresidentLevels.ContainsKey(role))
             grants = [.. grants, LeaderCommunications.MemberAnnouncements];
+        if (role is "National President" or "Regional President" or "Club President")
+            grants = grants.Concat(["members.cards", "cards.issue", "cards.bulk"]).Distinct().ToArray();
         if(!IciPolicy.IsRole(role)&&LeaderCommunications.PresidentLevels.ContainsKey(role))grants=grants.Concat(new[]{"members.approve","members.view","directory.view","leadership.view","governance.approve"}).Distinct().ToArray();
         grants = [.. grants, NetworkingEndpoints.View];
         var disabled=await db.TenantBrandings.Where(b=>b.TenantId==w.TenantId).Select(b=>b.DisabledFeatures).SingleOrDefaultAsync();

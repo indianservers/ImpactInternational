@@ -52,7 +52,7 @@ const featureSections = [
   { id: "operations", label: "Operations", icon: Briefcase, tabs: [tab("Operations", "/operations", "operations.view")] },
   { id: "communications", label: "Communications", icon: Mail, tabs: [tab("Communications", "/communications", "communications.view")] },
   { id: "finance", label: "Finance", icon: Wallet, tabs: [tab("Finance", "/finance", "finance.self")] },
-  { id: "cards", label: "ID Card Studio", icon: CreditCard, tabs: [tab("ID Card Studio", "/id-cards", "members.cards"), tab("My digital ID", "/my-id")] },
+  { id: "cards", label: "ID cards", icon: CreditCard, tabs: [tab("Member ID cards", "/id-cards", "cards.issue", "cards.design", "cards.bulk"), tab("Bulk downloads", "/id-cards/bulk", "cards.bulk"), tab("My digital ID", "/my-id")] },
   { id: "intelligence", label: "Intelligence", icon: ChartNoAxesCombined, tabs: [tab("Intelligence", "/intelligence", "intelligence.assistant")] },
   { id: "administration", label: "Administration", icon: Settings, tabs: [
     tab("Roles & access", "/administration", "roles.view"), tab("Audit trail", "/audit", "audit.view"), tab("Impact settings", "/settings", "settings.view"), tab("Certifications", "/certifications", "settings.manage"), tab("Certified people", "/certified-people", "settings.manage"),

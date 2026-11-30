@@ -104,18 +104,54 @@ public sealed class FirebaseGoogleVerifier(IConfiguration config, IHttpClientFac
 
 public static class GoogleSignInEndpoints
 {
+    static async Task<User?> ActivateImportedMember(Db db, Guid? tenant, string email)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync();
+        await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtext({"otp-account:" + email}))");
+        var user = await db.Users.SingleOrDefaultAsync(u => u.Email == email);
+        if (user?.Verified == true) return user;
+        if (user != null && (user.PlatformAdmin || user.PasswordHash.Length != 0 || user.LockedUntil > DateTimeOffset.UtcNow))
+            return null;
+
+        var candidates = await db.PersonContacts.Where(c => c.Kind == "Email" && c.NormalizedValue == email)
+            .Select(c => c.PersonId).Distinct().Take(2).ToListAsync();
+        if (candidates.Count != 1) return null;
+        var person = await db.Persons.SingleAsync(p => p.Id == candidates[0]);
+        var now = DateTimeOffset.UtcNow;
+        if (person.UserId != user?.Id || !await db.Memberships.AnyAsync(m => m.PersonId == person.Id
+            && (tenant == null || m.TenantId == tenant) && m.Club.Status == "Active"
+            && m.Status == "Active" && (m.EndsAt == null || m.EndsAt > now)))
+            return null;
+
+        // Provisioning may prefer a different primary address for an unlinked member.
+        if (user == null && await db.PersonContacts.Where(c => c.PersonId == person.Id && c.Kind == "Email")
+            .Select(c => c.NormalizedValue).Distinct().CountAsync() != 1) return null;
+        await MemberAccounts.Provision(db, [person.Id]);
+        user ??= await db.Users.SingleOrDefaultAsync(u => u.Email == email);
+        if (user == null) return null;
+        user.Verified = true;
+        await db.PersonContacts.Where(c => c.PersonId == person.Id && c.Kind == "Email" && c.NormalizedValue == email)
+            .ExecuteUpdateAsync(update => update.SetProperty(c => c.Verified, true));
+        await db.SaveChangesAsync();
+        await tx.CommitAsync();
+        return user;
+    }
+
     public static void MapGoogleSignIn(this RouteGroupBuilder api)
     {
         api.MapPost("/auth/google", async (GoogleLogin input, FirebaseGoogleVerifier verifier, Db db, Access access, HttpContext context, IHostEnvironment env) =>
         {
             var identity = await verifier.Verify(input.IdToken);
-            var user = await db.Users.SingleOrDefaultAsync(u => u.Email == identity.Email);
+            var user = await db.Users.AsNoTracking().SingleOrDefaultAsync(u => u.Email == identity.Email);
+            if (user == null || !user.Verified)
+                user = await ActivateImportedMember(db, access.BoundTenant, identity.Email);
             if (user == null || !user.Verified || user.LockedUntil > DateTimeOffset.UtcNow)
             {
                 db.AuthenticationAudits.Add(new() { ActorId = user?.Id, Action = "auth.google", Outcome = "Denied" });
                 await db.SaveChangesAsync();
-                throw new ApiError(401, "Google sign-in requires an existing, verified Impact account with the same email. Create an account or contact your administrator.");
+                throw new ApiError(401, "Use the Google account with the unique email on your active Impact membership. If that is the address you selected, ask your administrator to check for a shared or incorrect email.");
             }
+            if (db.Entry(user).State == EntityState.Detached) db.Users.Attach(user);
             return await AppSignIn.Complete(user, db, access, context, env, "auth.google");
         }).RequireRateLimiting("auth");
     }

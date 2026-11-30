@@ -270,6 +270,8 @@ public class MembershipWorker(IServiceScopeFactory scopes, ILogger<MembershipWor
                     clubCode == ""
                         ? clubs.SingleOrDefault(x => x.Id == job.ClubId)
                         : clubs.SingleOrDefault(x => x.Code == clubCode);
+                Check(clubCode != "" || club != null,
+                    "A club code is required when the import has no default club.");
                 Check(club != null, "Club code is unknown or outside authorized scope.");
                 var catCode = v.GetValueOrDefault("categoryCode", "").ToUpperInvariant();
                 var category =
