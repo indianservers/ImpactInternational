@@ -119,39 +119,8 @@ public static partial class CommunicationEndpoints
                     CommunicationService.Within(w, r.OrgId),
                     CommunicationService.Parse(r.Rules)
                 );
-                var rows = await s
-                    .Db.Persons.Where(p => ids.Contains(p.Id))
-                    .OrderBy(p => p.Id)
-                    .Take(30)
-                    .Select(p => new
-                    {
-                        p.Id,
-                        p.UserId,
-                        p.DisplayName,
-                    })
-                    .ToListAsync();
-                var preview = new List<object>();
-                foreach (var p in rows)
-                {
-                    var contact = await s.Contact(w.TenantId, p.UserId, r.Channel, r.Purpose);
-                    preview.Add(
-                        new
-                        {
-                            p.Id,
-                            p.DisplayName,
-                            reachable = contact.Allowed,
-                            reason = contact.Reason,
-                        }
-                    );
-                }
-                return new
-                {
-                    eligible = await ids.CountAsync(),
-                    sample = preview,
-                    sampleSize = rows.Count,
-                    identity = "Distinct PersonId across overlapping rules",
-                    note = "Reachability is a bounded sample; suppression and current consent are rechecked immediately before dispatch. Raw contacts are never exposed.",
-                };
+                Check(r.Purpose is "Promotional" or "Transactional", "Invalid purpose.");
+                return await s.PreviewAudience(w.TenantId, ids, r.Channel, r.Purpose);
             }
         );
         api.MapGet(
@@ -204,14 +173,22 @@ public static partial class CommunicationEndpoints
                     .ToListAsync();
             }
         );
+        api.MapGet("/approval-summary", async (CommunicationService s) =>
+        {
+            var w = await s.A.Workspace("communications.manage");
+            var visible = s.A.Visible(w).Select(o => o.Id);
+            return new { pending = await s.Db.CommunicationBroadcasts.CountAsync(b =>
+                b.TenantId == w.TenantId && b.Status == "Review" && visible.Contains(b.OrgId)) };
+        });
         api.MapGet(
             "/campaigns",
-            async (CommunicationService s, string kind = "Campaign", Guid? after = null) =>
+            async (CommunicationService s, string kind = "Campaign", Guid? after = null, string status = "") =>
             {
                 var w = await s.A.Workspace("communications.manage");
                 var q = s.Db.CommunicationBroadcasts.Where(b =>
                     b.TenantId == w.TenantId
-                    && b.Kind == kind
+                    && (kind == "All" || b.Kind == kind)
+                    && (status == "" || b.Status == status)
                     && s.A.Visible(w).Select(o => o.Id).Contains(b.OrgId)
                 );
                 if (after != null)
@@ -263,6 +240,7 @@ public static partial class CommunicationEndpoints
                     .Select(r => new
                     {
                         r.Id,
+                        r.PersonId,
                         r.Name,
                         r.Club,
                         r.QueuedCycle,
@@ -271,9 +249,26 @@ public static partial class CommunicationEndpoints
                         r.AcknowledgedAt,
                     })
                     .ToListAsync();
+                var page = rows.Take(50).ToArray();
+                var personIds = page.Select(r => r.PersonId).ToArray();
+                var deliveries = await (
+                    from message in s.Db.CommunicationMessages
+                    join mail in s.Db.Mails on (Guid?)message.Id equals mail.CommunicationId
+                    where message.BroadcastId == id && message.PersonId.HasValue && personIds.Contains(message.PersonId.Value)
+                    orderby mail.NextAttemptAt descending, mail.Id
+                    select new
+                    {
+                        PersonId = message.PersonId!.Value,
+                        mail.Id, mail.DeliveryStatus, mail.NextAttemptAt, mail.SentAt, mail.LastError,
+                    }).ToListAsync();
+                var byPerson = deliveries.ToLookup(d => d.PersonId);
                 return new
                 {
-                    items = rows.Take(50),
+                    items = page.Select(r => new
+                    {
+                        r.Id, r.Name, r.Club, r.QueuedCycle, r.Exclusion, r.SeenAt, r.AcknowledgedAt,
+                        delivery = byPerson[r.PersonId],
+                    }),
                     next = rows.Count > 50 ? rows[49].Id : (Guid?)null,
                 };
             }

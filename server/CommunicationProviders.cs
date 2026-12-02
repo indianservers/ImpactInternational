@@ -353,6 +353,18 @@ public static partial class CommunicationEndpoints
                 .OrderBy(p => p.DisplayName).Take(50)
                 .Select(p => new { p.Id, p.DisplayName }).ToListAsync();
         });
+        api.MapGet("/recipient-names", async (CommunicationService s, Guid orgId, string ids) =>
+        {
+            var w = await s.A.Workspace("communications.manage");
+            await s.Scope(w, orgId);
+            Check(ids.Length <= 18600, "Too many recipient IDs.");
+            var requested = ids.Split(',', StringSplitOptions.RemoveEmptyEntries);
+            Check(requested.Length <= 500 && requested.All(id => Guid.TryParse(id, out _)), "Invalid recipient IDs.");
+            var audience = await s.Audience(CommunicationService.Within(w, orgId),
+                new AudienceRule(OrgId: orgId, PersonIds: requested.Select(Guid.Parse).ToArray()));
+            return await s.Db.Persons.Where(p => audience.Contains(p.Id))
+                .Select(p => new { p.Id, p.DisplayName }).ToListAsync();
+        });
         api.MapGet(
             "/organizations",
             async (CommunicationService s) =>
@@ -366,6 +378,8 @@ public static partial class CommunicationEndpoints
                         o.Id,
                         o.Name,
                         o.Code,
+                        o.ParentId,
+                        o.Status,
                         Level = s.Db.Levels.Where(l => l.Id == o.LevelId).Select(l => l.Name).FirstOrDefault(),
                     })
                     .ToListAsync();
@@ -733,6 +747,21 @@ public static partial class CommunicationEndpoints
                 return p;
             }
         );
+        api.MapGet("/delivery/{id:guid}", async (CommunicationService s, Guid id) =>
+        {
+            var w = await s.A.WorkspaceAny("communications.reports", "communications.manage");
+            var reports = (await s.A.Grants(w)).Contains("communications.reports");
+            var row = await s.Db.Mails.Where(m => m.Id == id && m.TenantId == w.TenantId
+                && m.OrgId.HasValue && s.A.Visible(w).Select(o => o.Id).Contains(m.OrgId.Value)
+                && (reports || (m.SenderId == w.UserId && m.Kind == "communication.whatsapp.external")))
+                .Select(m => new
+                {
+                    m.Id, m.Channel, m.Kind, m.DeliveryStatus, m.Attempts, m.LastError,
+                    m.NextAttemptAt, m.SentAt, m.DeadLetter,
+                }).SingleOrDefaultAsync();
+            Check(row != null, "Delivery record unavailable.", 404);
+            return row;
+        });
         api.MapGet(
             "/delivery",
             async (CommunicationService s, Guid? after = null) =>

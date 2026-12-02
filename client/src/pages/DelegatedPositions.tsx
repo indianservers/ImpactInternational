@@ -9,26 +9,32 @@ type Holder = { id: string; name: string; role: string; portfolio: string };
 type Candidate = { id: string; name: string; number: string; club: string; accountLinked: boolean };
 
 export default function DelegatedPositions() {
+  const { w, me } = useWorkspace();
+  return <PositionWorkspace key={w?.id} preferredLevel={me?.platformAdmin ? "National" : w?.role === "National President" ? "Region" : "Club"} />;
+}
+
+function PositionWorkspace({ preferredLevel }: { preferredLevel: string }) {
   const { w } = useWorkspace();
   const units = useQuery<Unit[]>({
     queryKey: ["delegated-position-units", w?.id],
     queryFn: () => api(base + "/units"),
     enabled: !!w,
   });
-  const [level, setLevel] = useState("Club");
+  const [level, setLevel] = useState(preferredLevel);
   const [unitId, setUnitId] = useState("");
   const [unitSearch, setUnitSearch] = useState("");
   const options = units.data?.filter(unit => unit.level === level &&
     (unit.name + " " + unit.code).toLowerCase().includes(unitSearch.trim().toLowerCase())) ?? [];
 
   return <>
-    <PageHeader title="Manage positions" description="Choose a club or region to see its officers and assign an active member." />
+    <PageHeader title="Manage positions" description="Choose a unit, select a post, and assign an active member." />
     <ErrorBox error={units.error} />
     {units.isPending && <Skeleton />}
     {units.data && <section className="panel form-stack">
-      {units.data.some(unit => unit.level === "Region") && <label>Unit type
+      {new Set(units.data.map(unit => unit.level)).size > 1 && <label>Unit type
         <select value={level} onChange={e => { setLevel(e.target.value); setUnitId(""); setUnitSearch(""); }}>
-          <option>Club</option><option>Region</option>
+          {["National", "Region", "Club"].filter(type => units.data.some(unit => unit.level === type))
+            .map(type => <option key={type}>{type}</option>)}
         </select>
       </label>}
       <label>Find {level.toLowerCase()}<input value={unitSearch} onChange={e => setUnitSearch(e.target.value)} placeholder="Name or code" /></label>
@@ -38,11 +44,11 @@ export default function DelegatedPositions() {
         {unitId && !options.some(unit => unit.id === unitId) && <option value={unitId}>{units.data.find(unit => unit.id === unitId)?.name}</option>}
       </select></label>
     </section>}
-    {unitId && <PositionEditor key={(w?.id ?? "") + unitId} orgId={unitId} />}
+    {unitId && <PositionEditor key={(w?.id ?? "") + unitId} orgId={unitId} showClub={level !== "Club"} />}
   </>;
 }
 
-function PositionEditor({ orgId }: { orgId: string }) {
+function PositionEditor({ orgId, showClub }: { orgId: string; showClub: boolean }) {
   const { w } = useWorkspace();
   const client = useQueryClient();
   const [position, setPosition] = useState("");
@@ -98,7 +104,7 @@ function PositionEditor({ orgId }: { orgId: string }) {
         <label>Find member<input value={search} onChange={e => { setSearch(e.target.value); setCandidate(""); setPage(1); }} placeholder="Name or membership ID" /></label>
         <label>Member<select required value={candidate} onChange={e => setCandidate(e.target.value)}>
           <option value="">{members.isPending ? "Loading members…" : "Choose a member"}</option>
-          {members.data?.items.map(member => <option key={member.id} value={member.id}>{member.name} · {member.number}{slot.role.startsWith("Regional") ? " · " + member.club : ""}</option>)}
+          {members.data?.items.map(member => <option key={member.id} value={member.id} disabled={!member.accountLinked}>{member.name} · {member.number}{showClub ? " · " + member.club : ""}{member.accountLinked ? "" : " · Account required"}</option>)}
         </select></label>
         {members.data?.total === 0 && <p>No matching active members.</p>}
         {members.data?.items.some(member => !member.accountLinked) && <p>Members marked Account required need a unique email or a link to their existing account.</p>}

@@ -162,7 +162,10 @@ public class MailWorker(
                         }
                         if (mail.Kind.StartsWith("communication."))
                         {
-                            var contact = await communications.Contact(
+                            var contact = mail.Kind == "communication.whatsapp.external"
+                                ? (Allowed: await communications.ExternalWhatsAppAllowed(mail.TenantId!.Value, mail.Recipient),
+                                    Address: mail.Recipient, Reason: "")
+                                : await communications.Contact(
                                 mail.TenantId!.Value,
                                 mail.UserId,
                                 mail.Channel,

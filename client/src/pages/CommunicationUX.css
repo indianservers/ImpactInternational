@@ -1,0 +1,23 @@
+.comm-start, .comm-readiness, .comm-setup, .comm-selection, .comm-saved-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .65rem;
+}
+.comm-start, .comm-readiness { margin-bottom: 1rem; }
+.comm-readiness > div { flex: 1 1 10rem; }
+.comm-readiness small, .comm-setup small { display: block; }
+.comm-selection { list-style: none; margin: 0; padding: 0; }
+.comm-selection button { min-height: 2.25rem; }
+.comm-saved-filters { padding: .6rem 1rem; }
+.comm-review { display: grid; gap: .75rem; }
+.comm-delivery-rows { display: grid; gap: .4rem; padding: .35rem 0; }
+.comm-delivery-rows small { overflow-wrap: anywhere; }
+@media (max-width: 700px) {
+  .comm-workspace, .comm-inbox { min-width: 0; }
+  .comm-inbox.has-selection { display: block; }
+  .comm-inbox.has-selection .comm-list { display: none; }
+  .comm-composer { position: sticky; bottom: 0; z-index: 2; padding-bottom: max(.75rem, env(safe-area-inset-bottom)); }
+  .comm-composer-bottom { flex-wrap: wrap; }
+  .comm-start > * { flex: 1 1 100%; justify-content: center; }
+}

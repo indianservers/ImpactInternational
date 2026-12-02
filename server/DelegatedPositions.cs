@@ -9,20 +9,30 @@ public static class DelegatedPositions
 {
     private static readonly string[] ClubRoles = ["Club President", "Club Secretary", "Club Treasurer"];
     private static readonly string[] RegionRoles = ["Regional President", "Regional Director"];
+    private static readonly string[] NationalRoles = ["National President", "National Secretary", "National Treasurer"];
+    private static string[] RolesFor(string level) => level switch
+    {
+        "National" => NationalRoles,
+        "Region" => RegionRoles,
+        _ => ClubRoles,
+    };
 
     public static bool IsClubRole(string role) => ClubRoles.Contains(role);
 
-    private static async Task<(Assignment Assignment, bool CanManageRegions)> Workspace(Access access)
+    private static async Task<(Assignment Assignment, string[] Levels)> Workspace(Access access)
     {
         var assignment = await access.Workspace("ici.view");
         var role = await IciPolicy.Role(access, assignment);
+        if ((await access.User()).PlatformAdmin)
+            return (assignment, ["National", "Region", "Club"]);
         Check(role is "National President" or "Regional President", "Only National and Regional Presidents can manage delegated positions.", 403);
-        return (assignment, role == "National President");
+        return (assignment, role == "National President" ? ["Region", "Club"] : ["Club"]);
     }
 
-    private static IQueryable<Org> Units(Access access, Assignment assignment, bool canManageRegions) =>
-        access.Tree(assignment.TenantId, assignment.OrgId).Where(o => o.Status == "Active" && o.Id != assignment.OrgId
-            && access.Db.Levels.Any(l => l.Id == o.LevelId && (l.IsClub || canManageRegions && l.Name == "Region")));
+    private static IQueryable<Org> Units(Access access, Assignment assignment, string[] levels) =>
+        (levels.Contains("National") ? access.Visible(assignment)
+            : access.Tree(assignment.TenantId, assignment.OrgId)).Where(o => o.Status == "Active"
+            && access.Db.Levels.Any(l => l.Id == o.LevelId && levels.Contains(l.Name)));
 
     private static IQueryable<Membership> Candidates(Access access, Assignment assignment, Org unit, bool isRegion)
     {
@@ -48,8 +58,8 @@ public static class DelegatedPositions
         api.MapGet("/{orgId:guid}", async (Guid orgId, Access access) =>
         {
             var (assignment, canManageRegions) = await Workspace(access);
-            var (unit, isRegion) = await Unit(access, assignment, canManageRegions, orgId);
-            var allowedRoles = isRegion ? RegionRoles : ClubRoles;
+            var (unit, level) = await Unit(access, assignment, canManageRegions, orgId);
+            var allowedRoles = RolesFor(level);
             var holders = await (from holder in access.Db.Assignments
                                  join role in access.Db.Roles on holder.RoleId equals role.Id
                                  join user in access.Db.Users on holder.UserId equals user.Id
@@ -57,14 +67,14 @@ public static class DelegatedPositions
                                      && allowedRoles.Contains(role.Name)
                                  orderby user.Name
                                  select new { holder.Id, Role = role.Name, Portfolio = holder.IciPortfolio, user.Name }).ToListAsync();
-            return new { roles = allowedRoles, portfolios = isRegion ? IciPolicy.ActivityPortfolios : [], holders };
+            return new { roles = allowedRoles, portfolios = level == "Region" ? IciPolicy.ActivityPortfolios : [], holders };
         });
 
         api.MapGet("/{orgId:guid}/members", async (Guid orgId, string? search, Access access, int page = 1) =>
         {
             var (assignment, canManageRegions) = await Workspace(access);
-            var (unit, isRegion) = await Unit(access, assignment, canManageRegions, orgId);
-            var members = Candidates(access, assignment, unit, isRegion);
+            var (unit, level) = await Unit(access, assignment, canManageRegions, orgId);
+            var members = Candidates(access, assignment, unit, level != "Club");
             if (!string.IsNullOrWhiteSpace(search))
             {
                 var term = search.Trim().ToLowerInvariant();
@@ -86,8 +96,8 @@ public static class DelegatedPositions
         {
             var (assignment, canManageRegions) = await Workspace(access);
             await using var transaction = await access.Mutation(assignment);
-            var (unit, isRegion) = await Unit(access, assignment, canManageRegions, orgId);
-            Check((isRegion ? RegionRoles : ClubRoles).Contains(input.Role), "Choose a position for this unit.", 403);
+            var (unit, level) = await Unit(access, assignment, canManageRegions, orgId);
+            Check(RolesFor(level).Contains(input.Role), "Choose a position for this unit.", 403);
             Check(input.Role == "Regional Director" ? IciPolicy.ActivityPortfolios.Contains(input.Portfolio) : input.Portfolio == "",
                 "Choose a valid portfolio for this position.");
             var role = await access.Db.Roles.SingleAsync(r => r.TenantId == assignment.TenantId && r.Name == input.Role);
@@ -100,18 +110,27 @@ public static class DelegatedPositions
             Membership? member = null;
             if (input.MembershipId.HasValue)
             {
-                member = await Candidates(access, assignment, unit, isRegion).Include(m => m.Person).SingleOrDefaultAsync(m => m.Id == input.MembershipId && m.Person.UserId != null);
+                member = await Candidates(access, assignment, unit, level != "Club").Include(m => m.Person).SingleOrDefaultAsync(m => m.Id == input.MembershipId && m.Person.UserId != null);
                 Check(member != null, "Choose an active member with a linked account in this unit.", 404);
                 if (current?.UserId == member!.Person.UserId)
                     return Results.NoContent();
             }
 
             if (current != null)
+            {
                 await IciWorkflow.RemoveAssignment(access, assignment, current, role.Name);
+                await access.Db.SaveChangesAsync();
+            }
             if (member != null)
             {
                 var email = await access.Db.Users.Where(u => u.Id == member.Person.UserId).Select(u => u.Email).SingleAsync();
-                await IciWorkflow.InstallAssignment(access, assignment, new(email, role.Id, unit.Id, input.Portfolio), member.Id);
+                var regions = input.Role == "National Secretary"
+                    ? await access.Tree(assignment.TenantId, unit.Id)
+                        .Where(o => o.Status == "Active" && access.Db.Levels.Any(l => l.Id == o.LevelId && l.Name == "Region"))
+                        .Select(o => o.Id).ToArrayAsync()
+                    : [];
+                await IciWorkflow.InstallAssignment(access, assignment,
+                    new(email, role.Id, unit.Id, input.Portfolio, RegionIds: regions), member.Id);
             }
             await access.Db.SaveChangesAsync();
             await transaction.CommitAsync();
@@ -119,11 +138,11 @@ public static class DelegatedPositions
         });
     }
 
-    private static async Task<(Org Unit, bool IsRegion)> Unit(Access access, Assignment assignment, bool canManageRegions, Guid id)
+    private static async Task<(Org Unit, string Level)> Unit(Access access, Assignment assignment, string[] levels, Guid id)
     {
-        var unit = await Units(access, assignment, canManageRegions).SingleOrDefaultAsync(o => o.Id == id);
+        var unit = await Units(access, assignment, levels).SingleOrDefaultAsync(o => o.Id == id);
         Check(unit != null, "Unit is outside your authority.", 404);
-        var isRegion = await access.Db.Levels.AnyAsync(l => l.Id == unit!.LevelId && l.Name == "Region");
-        return (unit!, isRegion);
+        var level = await access.Db.Levels.Where(l => l.Id == unit!.LevelId).Select(l => l.Name).SingleAsync();
+        return (unit!, level);
     }
 }

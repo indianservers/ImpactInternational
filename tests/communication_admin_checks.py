@@ -124,7 +124,10 @@ ON CONFLICT ("UserId","Channel") DO UPDATE SET "Transactional"=true,"Promotional
  for name,oid,count in areas:
   for channel in ['Email','WhatsApp']:
    data=preview(c,oid,channel,{'orgId':oid})
-   check(name+' '+channel+' audience count matches independent hierarchy',data['eligible']==count,data)
+   check(name+' '+channel+' audience count matches independent hierarchy',data['matched']==count,data)
+   check(name+' '+channel+' reports an exact eligibility breakdown',
+         data['matched']==data['reachable']+data['excluded']
+         and data['excluded']==sum(reason['count'] for reason in data['reasons']),data)
  data=preview(c,root['orgId'],'Email',{'orgId':root['orgId'],'personIds':[first['id'],first['id']]})
  check('Individual selection deduplicates a person',data['eligible']==1 and data['sample'][0]['id']==first['id'])
  check('Empty individual selection never targets everyone',preview(c,root['orgId'],'Email',{'personIds':[]})['eligible']==0)
@@ -212,22 +215,25 @@ ON CONFLICT ("UserId","Channel") DO UPDATE SET "Transactional"=true,"Promotional
    expect(page.get_by_role('button',name='Create campaign',exact=True)).to_be_visible(timeout=20000)
    page.get_by_role('button',name='Create campaign',exact=True).click()
    page.get_by_label('Campaign title',exact=True).fill('Browser targeting QA')
+   for level,code in [('Zone','DEMO-R01-D01-Z01'),('District','DEMO-R01-D01'),('Club','DEMO-R01-D01-Z01-C01')]:
+    page.get_by_label('Organization level',exact=True).select_option(level)
+    page.get_by_label('Recipient organization',exact=True).select_option(org(code))
+    check('Browser can select '+level+' targeting',page.get_by_label('Recipient organization',exact=True).input_value()==org(code))
+   page.get_by_label('Organization level',exact=True).select_option('')
+   page.get_by_label('Recipient organization',exact=True).select_option(root['orgId'])
    page.get_by_role('button',name='Continue',exact=True).click()
    expect(page.get_by_role('combobox',name='Verified sender',exact=True)).to_be_visible()
    page.get_by_role('combobox',name='Verified sender',exact=True).select_option(em['id'])
    page.get_by_role('button',name='Continue',exact=True).click()
    check('Platform Admin browser defaults to Email campaign',page.get_by_role('heading',name='Audience',exact=True).is_visible())
-   for level,code in [('Zone','DEMO-R01-D01-Z01'),('District','DEMO-R01-D01'),('Club','DEMO-R01-D01-Z01-C01')]:
-    page.get_by_label('Organization level',exact=True).select_option(level)
-    page.get_by_label('Recipient organization',exact=True).select_option(org(code))
-    check('Browser can select '+level+' targeting',page.get_by_label('Recipient organization',exact=True).input_value()==org(code))
-   page.get_by_role('combobox',name='Recipients',exact=True).select_option('individual')
+   page.get_by_role('combobox',name='Audience',exact=True).select_option('members')
    boxes=page.locator('fieldset input[type=checkbox]');expect(boxes.first).to_be_visible();boxes.first.check()
-   check('Browser can select an individual member',page.get_by_text('Individual members (1 selected)',exact=True).is_visible())
+   check('Browser can select an individual member',page.get_by_text('1 selected · up to 500',exact=True).is_visible())
+   check('Individual member selection can be removed',page.get_by_role('button',name='Remove ',exact=False).count()==1)
    page.screenshot(path='docs/qa/communication-admin/platform-individual.png',full_page=True)
    page.get_by_role('button',name='Cancel',exact=True).click()
    check('Admin Center renders without browser errors',not errors,errors)
-   page.set_viewport_size({'width':390,'height':844});page.reload();expect(page.get_by_role('button',name='Create campaign',exact=True)).to_be_visible()
+   page.set_viewport_size({'width':390,'height':844});page.reload();expect(page.get_by_role('button',name='Resume campaign draft',exact=True)).to_be_visible()
    check('Communication Center fits mobile viewport',page.evaluate('document.documentElement.scrollWidth <= innerWidth'))
    page.screenshot(path='docs/qa/communication-admin/platform-mobile.png',full_page=True)
    for client,label in [(reviewer,'Main Admin'),(session_client('member.club1@example.test'),'Member'),(session_client('district.president@example.test'),'District President')]:

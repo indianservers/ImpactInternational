@@ -6,6 +6,10 @@ using static Clubs.Access;
 
 namespace Clubs;
 
+public record DirectWhatsAppInput(
+    Guid AccountId, Guid TemplateId, string Number, bool Consent, Guid RequestId, string SampleName = ""
+);
+
 public record ConversationInput(
     Guid OrgId,
     string Title,
@@ -40,16 +44,117 @@ public record ReceiptInput(bool Muted = false);
 
 public static partial class CommunicationEndpoints
 {
+    private static async Task<(HashSet<Guid> Staff, Guid[] Member)> ConversationOrganizations(
+        CommunicationService s, Assignment w, Guid userId, Guid[] orgIds)
+    {
+        if (orgIds.Length == 0) return (new(), []);
+        var staffOrgs = new HashSet<Guid>();
+        foreach (
+            var assignment in await s
+                .Db.Assignments.Where(x =>
+                    x.UserId == userId
+                    && x.TenantId == w.TenantId
+                    && s.Db.RolePermissions.Any(p =>
+                        p.RoleId == x.RoleId && p.PermissionId == "communications.inbox"
+                    )
+                )
+                .ToListAsync()
+        )
+        {
+            if (await s.A.Effective(assignment))
+            {
+                foreach (
+                    var org in await s
+                        .A.Visible(assignment)
+                        .Where(o => orgIds.Contains(o.Id) && o.Status == "Active")
+                        .Select(o => o.Id)
+                        .ToListAsync()
+                )
+                    staffOrgs.Add(org);
+            }
+        }
+        var memberOrgs = await s
+            .Db.Database.SqlQuery<Guid>(
+                $"""
+                WITH RECURSIVE chain AS (
+                  SELECT o."Id",o."ParentId",o."TenantId" FROM "Orgs" o JOIN "Memberships" m ON m."ClubId"=o."Id" JOIN "Persons" p ON p."Id"=m."PersonId" WHERE m."TenantId"={w.TenantId} AND p."UserId"={userId} AND m."Status"='Active' AND (m."EndsAt" IS NULL OR m."EndsAt">now())
+                  UNION SELECT o."Id",o."ParentId",o."TenantId" FROM "Orgs" o JOIN chain c ON c."ParentId"=o."Id" AND c."TenantId"=o."TenantId"
+                ) SELECT DISTINCT "Id" AS "Value" FROM chain
+                """
+            )
+            .ToArrayAsync();
+        return (staffOrgs, memberOrgs);
+    }
+
     private static void MapConversations(RouteGroupBuilder api)
     {
+        api.MapPost("/whatsapp/direct", async (DirectWhatsAppInput input, CommunicationService s) =>
+        {
+            var w = await s.A.Workspace("communications.manage");
+            var account = await s.Db.CommunicationAccounts.SingleOrDefaultAsync(a =>
+                a.Id == input.AccountId && a.TenantId == w.TenantId
+                && a.Channel == "WhatsApp" && a.Provider == "Meta" && a.Enabled && a.Verified);
+            Check(account != null, "Choose an enabled, verified WhatsApp sender.", 409);
+            await s.Scope(w, account!.OrgId);
+            Check(input.Consent && input.RequestId != Guid.Empty, "Confirm WhatsApp opt-in before sending.");
+            var number = input.Number.Trim();
+            Check(await s.ExternalWhatsAppAllowed(w.TenantId, number), "Enter an opted-in international number that is not suppressed or registered to a member.", 409);
+            var template = await s.Db.CommunicationTemplates.SingleOrDefaultAsync(t =>
+                t.Id == input.TemplateId && t.TenantId == w.TenantId && t.AccountId == account.Id
+                && t.Channel == "WhatsApp" && t.Active && t.ProviderStatus == "APPROVED");
+            Check(template != null, "Choose an approved WhatsApp template.", 409);
+            var sampleName = input.SampleName.Trim();
+            var personalized = template!.Body.Contains("{{member_name}}");
+            Check(
+                !template.Body.Replace("{{member_name}}", "").Contains("{{")
+                && (personalized ? sampleName.Length is > 0 and <= 120 && !sampleName.Any(char.IsControl) : sampleName.Length == 0),
+                "Enter a sample name for the template’s member name field, or choose a template without placeholders.",
+                409
+            );
+            var parameters = JsonSerializer.Serialize(personalized ? new[] { sampleName } : Array.Empty<string>());
+            await using var tx = await s.A.Mutation(w);
+            await s.Db.Database.ExecuteSqlInterpolatedAsync($"""SELECT pg_advisory_xact_lock(hashtext({input.RequestId.ToString()}))""");
+            var prior = await s.Db.Mails.SingleOrDefaultAsync(m => m.Id == input.RequestId);
+            if (prior != null)
+            {
+                Check(prior.TenantId == w.TenantId && prior.SenderId == w.UserId && prior.AccountId == account.Id
+                    && prior.Kind == "communication.whatsapp.external" && prior.Recipient == number
+                    && prior.TemplateName == template.ProviderName && prior.Language == template.Language
+                    && prior.TemplateParameters == parameters,
+                    "This send request has already been used.", 409);
+                return Results.Ok(new { prior.Id, prior.DeliveryStatus });
+            }
+            var mail = new Mail
+            {
+                Id = input.RequestId, TenantId = w.TenantId, OrgId = account.OrgId, AccountId = account.Id,
+                SenderId = w.UserId, SenderAssignmentId = w.Id, Recipient = number, Channel = "WhatsApp",
+                Kind = "communication.whatsapp.external", Subject = template.Name,
+                Body = personalized ? template.Body.Replace("{{member_name}}", sampleName) : template.Body,
+                TemplateParameters = parameters,
+                TemplateName = template.ProviderName, TemplateVersion = template.Version, Language = template.Language,
+                TokenHash = Hash(Token()), ExpiresAt = DateTimeOffset.UtcNow.AddDays(1),
+            };
+            s.Db.Mails.Add(mail);
+            s.Audit(w, account.OrgId, "whatsapp.external.queued", mail.Id, "Operator confirmed recipient opt-in");
+            await s.Db.SaveChangesAsync();
+            await tx.CommitAsync();
+            return Results.Ok(new { mail.Id, mail.DeliveryStatus });
+        });
         api.MapGet(
             "/people",
-            async (CommunicationService s, string search = "") =>
+            async (CommunicationService s, string search = "", Guid? orgId = null) =>
             {
                 var w = await s.A.Workspace("communications.view");
                 Check(search.Length <= 100, "Search too long.");
+                search = search.Trim();
+                var phone = new string(search.Where(char.IsDigit).ToArray());
+                var isPhone = phone.Length is 10 or 12 && search.All(c => char.IsAsciiDigit(c) || "+- ()".Contains(c));
+                var localPhone = phone.Length == 12 && phone.StartsWith("91") ? phone[2..] : phone;
+                var internationalPhone = localPhone.Length == 10 ? "91" + localPhone : localPhone;
                 var u = await s.A.User();
                 var privileged = (await s.A.Grants(w)).Contains("communications.inbox");
+                if (orgId.HasValue) await s.Scope(w, orgId.Value);
+                var targetClubs = s.A.Tree(w.TenantId, orgId ?? w.OrgId).Select(o => o.Id);
                 var clubs = s
                     .Db.Memberships.Where(m =>
                         m.TenantId == w.TenantId
@@ -67,6 +172,7 @@ public static partial class CommunicationEndpoints
                             m.PersonId == p.Id
                             && m.TenantId == w.TenantId
                             && m.Status == "Active"
+                            && (!orgId.HasValue || targetClubs.Contains(m.ClubId))
                             && (m.EndsAt == null || m.EndsAt > DateTimeOffset.UtcNow)
                             && (
                                 privileged
@@ -74,7 +180,11 @@ public static partial class CommunicationEndpoints
                                     : clubs.Contains(m.ClubId)
                             )
                         )
-                        && EF.Functions.ILike(p.DisplayName, "%" + search + "%")
+                        && (isPhone
+                            ? p.Contacts.Any(contact => contact.Kind == "Phone" &&
+                                (contact.NormalizedValue == localPhone || contact.NormalizedValue == internationalPhone
+                                 || contact.NormalizedValue == "+" + internationalPhone))
+                            : EF.Functions.ILike(p.DisplayName, "%" + search + "%"))
                     )
                     .OrderBy(p => p.DisplayName)
                     .Take(30)
@@ -123,7 +233,8 @@ public static partial class CommunicationEndpoints
                         && x.Channel == r.Channel
                         && x.OrgId == r.OrgId
                     );
-                    Check(account != null && account.Enabled, "Account unavailable.", 409);
+                    Check(account != null && account.Enabled && account.Verified,
+                        "Choose an enabled, verified sender registered to the conversation organization.", 409);
                 }
                 foreach (var uid in users)
                 {
@@ -259,6 +370,22 @@ public static partial class CommunicationEndpoints
                 return c;
             }
         );
+        api.MapGet("/inbox-summary", async (CommunicationService s) =>
+        {
+            var w = await s.A.Workspace("communications.view");
+            var u = await s.A.User();
+            var unread = from c in s.Db.Conversations
+                         join p in s.Db.ConversationParticipants on c.Id equals p.ConversationId
+                         where c.TenantId == w.TenantId && p.Active && p.UserId == u.Id
+                             && s.Db.CommunicationMessages.Any(m =>
+                                 m.ConversationId == c.Id && !m.Internal && m.SenderId != u.Id && m.At > p.ReadAt)
+                         select new { c.OrgId, p.Staff };
+            var orgIds = await unread.Select(r => r.OrgId).Distinct().ToArrayAsync();
+            var (staff, member) = await ConversationOrganizations(s, w, u.Id, orgIds);
+            var staffIds = staff.ToArray();
+            return new { unreadConversations = await unread.CountAsync(r =>
+                (r.Staff && staffIds.Contains(r.OrgId)) || (!r.Staff && member.Contains(r.OrgId))) };
+        });
         api.MapGet(
             "/conversations",
             async (
@@ -325,42 +452,7 @@ public static partial class CommunicationEndpoints
                         ids.Contains(p.ConversationId) && p.UserId == u.Id && p.Active
                     )
                     .ToDictionaryAsync(p => p.ConversationId);
-                var staffOrgs = new HashSet<Guid>();
-                foreach (
-                    var assignment in await s
-                        .Db.Assignments.Where(x =>
-                            x.UserId == u.Id
-                            && x.TenantId == w.TenantId
-                            && s.Db.RolePermissions.Any(p =>
-                                p.RoleId == x.RoleId && p.PermissionId == "communications.inbox"
-                            )
-                        )
-                        .ToListAsync()
-                )
-                {
-                    if (await s.A.Effective(assignment))
-                    {
-                        var orgIds = rows.Select(c => c.OrgId).ToArray();
-                        foreach (
-                            var org in await s
-                                .A.Visible(assignment)
-                                .Where(o => orgIds.Contains(o.Id) && o.Status == "Active")
-                                .Select(o => o.Id)
-                                .ToListAsync()
-                        )
-                            staffOrgs.Add(org);
-                    }
-                }
-                var memberOrgs = await s
-                    .Db.Database.SqlQuery<Guid>(
-                        $"""
-                        WITH RECURSIVE chain AS (
-                          SELECT o."Id",o."ParentId",o."TenantId" FROM "Orgs" o JOIN "Memberships" m ON m."ClubId"=o."Id" JOIN "Persons" p ON p."Id"=m."PersonId" WHERE m."TenantId"={w.TenantId} AND p."UserId"={u.Id} AND m."Status"='Active' AND (m."EndsAt" IS NULL OR m."EndsAt">now())
-                          UNION SELECT o."Id",o."ParentId",o."TenantId" FROM "Orgs" o JOIN chain c ON c."ParentId"=o."Id" AND c."TenantId"=o."TenantId"
-                        ) SELECT DISTINCT "Id" AS "Value" FROM chain
-                        """
-                    )
-                    .ToArrayAsync();
+                var (staffOrgs, memberOrgs) = await ConversationOrganizations(s, w, u.Id, rows.Select(c => c.OrgId).Distinct().ToArray());
                 var orgs = await s
                     .Db.Orgs.Where(o => rows.Select(c => c.OrgId).Contains(o.Id))
                     .ToDictionaryAsync(o => o.Id, o => o.Name);

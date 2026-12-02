@@ -22,7 +22,8 @@ public record AudienceRule(
     bool? Attended = null,
     AudienceRule[]? All = null,
     AudienceRule[]? Any = null,
-    Guid[]? PersonIds = null
+    Guid[]? PersonIds = null,
+    Guid[]? UnitIds = null
 );
 
 public record BroadcastReference(Guid Id, long Version, string Hash);
@@ -303,6 +304,24 @@ public class CommunicationService(
         var m = Db.Memberships.Where(x =>
             x.TenantId == w.TenantId && A.Tree(w.TenantId, org).Select(o => o.Id).Contains(x.ClubId)
         );
+        if (rule.UnitIds is { } unitIds)
+        {
+            var units = unitIds.Distinct().ToArray();
+            Check(units.Length is > 0 and <= 200, "Choose between 1 and 200 regions or clubs.");
+            Check(await A.Tree(w.TenantId, org).CountAsync(o => units.Contains(o.Id)
+                && o.Status == "Active" && Db.Levels.Any(l => l.Id == o.LevelId && (l.IsClub || l.Name == "Region"))) == units.Length,
+                "Every selected region or club must belong to the campaign organization.", 403);
+            var covered = Db.Database.SqlQuery<Guid>($"""
+                WITH RECURSIVE covered AS (
+                    SELECT "Id" FROM "Orgs" WHERE "TenantId"={w.TenantId} AND "Id"=ANY({units})
+                    UNION
+                    SELECT o."Id" FROM "Orgs" o JOIN covered c ON o."ParentId"=c."Id"
+                    WHERE o."TenantId"={w.TenantId}
+                )
+                SELECT "Id" AS "Value" FROM covered
+                """);
+            m = m.Where(x => covered.Contains(x.ClubId));
+        }
         Check(rule.PersonIds == null || rule.PersonIds.Length <= 500, "Select at most 500 individual members.");
         if (rule.PersonIds != null)
             m = m.Where(x => rule.PersonIds.Contains(x.PersonId));
@@ -554,20 +573,6 @@ public class CommunicationService(
         var pref = await Db.CommunicationPreferences.SingleOrDefaultAsync(x =>
             x.UserId == user && x.Channel == channel
         );
-        var promotional = purpose == "Promotional";
-        var allowed =
-            channel == "InApp" ? u.Verified && (pref?.Transactional ?? true)
-            : channel == "Email"
-                ? (
-                    u.Verified
-                    && (pref?.Transactional ?? true)
-                    && p?.Privacy.TransactionalEmail != false
-                )
-            : (pref?.Transactional == true);
-        if (promotional)
-            allowed =
-                allowed
-                && (pref?.Promotional ?? (channel == "Email" && p?.Privacy.Marketing == true));
         var address =
             channel == "Email" ? u.Email
             : channel == "InApp" ? u.Id.ToString()
@@ -575,20 +580,115 @@ public class CommunicationService(
                 .PersonContacts.Where(c =>
                     c.PersonId == (p == null ? Guid.Empty : p.Id) && c.Kind == "Phone" && c.Verified
                 )
+                .OrderBy(c => c.Id)
                 .Select(c => c.NormalizedValue)
                 .FirstOrDefaultAsync()
                 ?? "";
+        var suppressed = await Db.CommunicationSuppressions.AnyAsync(s =>
+            s.TenantId == tenant && s.Channel == channel && s.AddressHash == Hash(address.ToLowerInvariant()));
+        var reason = ContactExclusion(u.Verified, p?.Privacy.TransactionalEmail, p?.Privacy.Marketing,
+            pref, channel, purpose, address, suppressed);
+        return (reason.Length == 0, address, reason);
+    }
+
+    private static string ContactExclusion(
+        bool verified, bool? transactionalEmail, bool? marketing, CommunicationPreference? pref,
+        string channel, string purpose, string address, bool suppressed)
+    {
+        if (suppressed) return "Suppressed";
+        var promotional = purpose == "Promotional";
+        var allowed =
+            channel == "InApp" ? verified && (pref?.Transactional ?? true)
+            : channel == "Email"
+                ? (
+                    verified
+                    && (pref?.Transactional ?? true)
+                    && transactionalEmail != false
+                )
+            : (pref?.Transactional == true);
+        if (promotional)
+            allowed =
+                allowed
+                && (pref?.Promotional ?? (channel == "Email" && marketing == true));
         if (channel is "SMS" or "WhatsApp")
             allowed = allowed && Regex.IsMatch(address, @"^\+[1-9]\d{6,14}$");
-        if (
-            await Db.CommunicationSuppressions.AnyAsync(s =>
-                s.TenantId == tenant
-                && s.Channel == channel
-                && s.AddressHash == Hash(address.ToLowerInvariant())
-            )
-        )
-            return (false, address, "Suppressed");
-        return (allowed, address, allowed ? "" : "Consent or contact unavailable");
+        return allowed ? "" : "Consent or contact unavailable";
+    }
+
+    public async Task<object> PreviewAudience(Guid tenant, IQueryable<Guid> ids, string channel, string purpose)
+    {
+        var sample = new List<object>();
+        var reasons = new Dictionary<string, int>();
+        var matched = 0;
+        Guid? cursor = null;
+        while (true)
+        {
+            var people = Db.Persons.Where(p => ids.Contains(p.Id));
+            if (cursor.HasValue)
+                people = people.Where(p => p.Id.CompareTo(cursor.Value) > 0);
+            var rows = await (
+                from person in people
+                join user in Db.Users on person.UserId equals (Guid?)user.Id into users
+                from user in users.DefaultIfEmpty()
+                join preference in Db.CommunicationPreferences.Where(p => p.Channel == channel)
+                    on person.UserId equals (Guid?)preference.UserId into preferences
+                from preference in preferences.DefaultIfEmpty()
+                orderby person.Id
+                select new
+                {
+                    person.Id, person.UserId, person.DisplayName, person.Privacy.TransactionalEmail, person.Privacy.Marketing,
+                    Verified = (bool?)user.Verified ?? false,
+                    Address = channel == "Email" ? user.Email :
+                        channel == "InApp" ? "" :
+                        Db.PersonContacts.Where(c => c.PersonId == person.Id && c.Kind == "Phone" && c.Verified)
+                            .OrderBy(c => c.Id).Select(c => c.NormalizedValue).FirstOrDefault() ?? "",
+                    Preference = preference,
+                }).AsNoTracking().Take(500).ToListAsync();
+            if (rows.Count == 0) break;
+            cursor = rows[^1].Id;
+            string Address(string? address, Guid? userId) => channel == "InApp" ? userId?.ToString() ?? "" : address ?? "";
+            var hashes = rows.Select(row => Hash(Address(row.Address, row.UserId).ToLowerInvariant())).Distinct().ToArray();
+            var suppressed = (await Db.CommunicationSuppressions
+                .Where(s => s.TenantId == tenant && s.Channel == channel && hashes.Contains(s.AddressHash))
+                .Select(s => s.AddressHash).ToListAsync()).ToHashSet();
+            foreach (var row in rows)
+            {
+                matched++;
+                var address = Address(row.Address, row.UserId);
+                var reason = row.UserId == null ? "No linked account" : ContactExclusion(
+                    row.Verified, row.TransactionalEmail, row.Marketing, row.Preference, channel, purpose, address,
+                    suppressed.Contains(Hash(address.ToLowerInvariant())));
+                if (reason.Length > 0) reasons[reason] = reasons.GetValueOrDefault(reason) + 1;
+                if (sample.Count < 30)
+                    sample.Add(new { row.Id, row.DisplayName, reachable = reason.Length == 0, reason });
+            }
+            if (rows.Count < 500) break;
+        }
+        var excluded = reasons.Values.Sum();
+        return new
+        {
+            matched,
+            eligible = matched,
+            reachable = matched - excluded,
+            excluded,
+            reasons = reasons.OrderByDescending(r => r.Value).Select(r => new { reason = r.Key, count = r.Value }),
+            sample,
+            sampleSize = sample.Count,
+            identity = "Distinct PersonId across overlapping rules",
+            note = "Each matching person is counted once. Eligibility can change before dispatch.",
+        };
+    }
+
+    public async Task<bool> ExternalWhatsAppAllowed(Guid tenant, string number)
+    {
+        if (!Regex.IsMatch(number, @"^\+[1-9][0-9]{6,14}$")) return false;
+        var digits = number[1..];
+        var local = digits.Length == 12 && digits.StartsWith("91") ? digits[2..] : digits;
+        return !await Db.CommunicationSuppressions.AnyAsync(s => s.TenantId == tenant
+                && s.Channel == "WhatsApp" && s.AddressHash == Hash(number))
+            && !await Db.PersonContacts.AnyAsync(c => c.Kind == "Phone"
+                && (c.NormalizedValue == number || c.NormalizedValue == digits || c.NormalizedValue == local)
+                && Db.Memberships.Any(m => m.PersonId == c.PersonId && m.TenantId == tenant));
     }
 
     public async Task<bool> Sender(

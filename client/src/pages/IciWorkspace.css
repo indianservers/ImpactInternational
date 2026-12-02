@@ -5,14 +5,24 @@
 .leadership-dashboard .leadership-toolbar > div {
   flex-wrap: wrap;
 }
+.app-shell .leadership-dashboard .leadership-toolbar a.button {
+  color: #fff;
+}
+.app-shell .leadership-dashboard .leadership-toolbar a.button.secondary,
+.leadership-dashboard .ici-tabs button.secondary {
+  background: var(--pi-surface);
+  color: var(--pi-ink);
+  border: 1px solid var(--pi-line);
+}
 .leadership-dashboard .leadership-kpis {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr));
 }
-.leadership-dashboard button.pi-kpi,
-.leadership-dashboard .leadership-workspaces button {
+.leadership-dashboard button.pi-kpi.secondary,
+.leadership-dashboard .leadership-workspaces button.secondary {
   background: var(--pi-surface);
   color: var(--pi-ink);
+  justify-content: flex-start;
   text-align: left;
   height: auto;
   white-space: normal;
@@ -24,10 +34,10 @@
 .leadership-dashboard .ici-tabs {
   margin: 0;
 }
-.leadership-dashboard .ici-tabs button[aria-pressed="true"] {
+.leadership-dashboard .ici-tabs button.secondary[aria-pressed="true"] {
   background: #eee7ff;
   color: #493787;
-  border: 1px solid #9a75ea;
+  border-color: #9a75ea;
 }
 .leadership-dashboard .leadership-workspaces button {
   display: flex;

@@ -121,7 +121,7 @@ export default function IciWorkspace() {
         <>
           <section className="pi-kpis leadership-kpis" aria-label="Workspace metrics">
             {metrics.map(({ label, value, icon: Icon, tab: destination, detail }) => (
-              <button type="button" className="pi-kpi" key={label} onClick={() => setTab(destination)}>
+              <button type="button" className="pi-kpi secondary" key={label} onClick={() => setTab(destination)}>
                 <span className="pi-icon"><Icon size={23} /></span>
                 <span><span className="leadership-kpi-label">{label}</span><strong>{value?.toLocaleString() ?? "—"}</strong><small>{detail}</small></span>
               </button>
@@ -133,7 +133,8 @@ export default function IciWorkspace() {
       <nav className="ici-tabs" aria-label="Leadership workspace views">
         {tabs.map((t) => (
           <button
-            className={tab === t ? "active" : "secondary"}
+            type="button"
+            className="secondary"
             key={t}
             aria-pressed={tab === t}
             onClick={() => setTab(t)}
@@ -154,7 +155,7 @@ export default function IciWorkspace() {
                   { tab: "Members", icon: Users },
                   { tab: "Event approvals", icon: ShieldCheck },
                 ].filter(item => tabs.includes(item.tab)).map(({ tab: destination, icon: Icon }) => (
-                  <button type="button" key={destination} onClick={() => setTab(destination)}>
+                  <button type="button" className="secondary" key={destination} onClick={() => setTab(destination)}>
                     <span className="pi-priority-icon"><Icon size={21} /></span>{destination}
                   </button>
                 ))}

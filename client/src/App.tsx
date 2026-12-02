@@ -132,7 +132,7 @@ const Operations = lazy(() => import("./pages/Operations"));
 const VerifyCertificate = lazy(() =>
   import("./pages/Operations").then((m) => ({ default: m.VerifyCertificate })),
 );
-const primaryNavigation = new Set(["home", "people", "networking", "leadership", "activities", "cards", "announcements"]);
+const primaryNavigation = new Set(["home", "people", "networking", "leadership", "activities", "cards", "announcements", "communications"]);
 const DelegatedPositions = lazy(() => import("./pages/DelegatedPositions"));
 const IciWorkspace = lazy(() => import("./pages/IciWorkspace"));
 const CertifiedPeople = lazy(() => import("./pages/CertifiedPeople"));
@@ -322,7 +322,8 @@ function Shell() {
   const activeGroup = groups.find(group => group.tabs.some(tab => matchesTab(location.pathname, tab.to)));
   const showDues = canOpenTab(duesTab, w?.permissions || [], experience.data?.disabledFeatures || []);
   const duesSelected = showDues && matchesTab(location.pathname, duesTab.to);
-  const showPositions = w?.permissions.includes("ici.view") && ["National President", "Regional President"].includes(w.role);
+  const showPositions = !!w && (me.data?.platformAdmin ||
+    w.permissions.includes("ici.view") && ["National President", "Regional President"].includes(w.role));
   const positionsSelected = location.pathname === "/app/leadership/manage-positions";
   const phoneTabs = ["home", "people", ...(showDues ? ["dues"] : ["leadership"]), "activities"]
     .flatMap(id => {
