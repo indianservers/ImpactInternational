@@ -77,6 +77,8 @@ public static class PlatformDashboard
         var members = await db.Memberships.Where(m => m.TenantId == w.TenantId).Select(m => new { m.Id, m.PersonId, m.ClubId, m.Status, m.JoinedAt, m.EndsAt }).ToListAsync();
         var appointments = await db.OfficerAppointments.Where(o => o.TenantId == w.TenantId).Select(o => new { o.Id, o.OrgId, o.PositionId, o.StartsAt, o.EndsAt, o.CreatedAt, o.Status }).ToListAsync();
         var current = await GovernanceService.Current(db).Where(o => o.TenantId == w.TenantId).Select(o => new { o.Id, o.OrgId, o.PositionId, o.EndsAt }).ToListAsync();
+        var assigned = (await CurrentLeadership.AssignedRoles(db, w.TenantId, orgs.Select(o => o.Id))
+            .ToListAsync()).ToLookup(role => role.OrgId);
         var positions = await db.OfficerPositions.Where(p => p.TenantId == w.TenantId && p.Active && p.Mandatory).Select(p => new { p.Id, p.LevelId }).ToListAsync();
         var levels = await db.Levels.Where(l => l.TenantId == w.TenantId).ToDictionaryAsync(l => l.Id, l => l.Name);
         var requests = await db.GovernanceRequests.Where(r => r.TenantId == w.TenantId).Select(r => new { r.Id, r.Status, r.CreatedAt, r.UpdatedAt, r.OrgId }).ToListAsync();
@@ -107,7 +109,7 @@ public static class PlatformDashboard
             new("clubs", "Connected clubs", clubs.Count, InPeriod(clubs.Select(c => c.CreatedAt)), Previous(clubs.Select(c => c.CreatedAt)), "Clubs created in each period", "/app/clubs"),
             new("registered", "Registered members", registrants.Count, InPeriod(registrants.Select(m => m.joined)), Previous(registrants.Select(m => m.joined)), "First member registrations in each period", "/app/members"),
             new("active", "Active members", activeIds.Count, InPeriod(registrants.Where(r => activeIds.Contains(r.id)).Select(r => r.joined)), Previous(registrants.Where(r => activeIds.Contains(r.id)).Select(r => r.joined)), "Currently active members first joining in each period", "/app/members?status=Active"),
-            new("officers", "Current officers", current.Count, InPeriod(appointments.Select(o => o.CreatedAt)), Previous(appointments.Select(o => o.CreatedAt)), "Appointments created in each period", "/app/leadership"),
+            new("officers", "Current officers", current.Count + assigned.Sum(group => group.Count()), InPeriod(appointments.Select(o => o.CreatedAt)), Previous(appointments.Select(o => o.CreatedAt)), "Appointments created in each period", "/app/leadership"),
             new("decisions", "Pending decisions", openRequests, InPeriod(requests.Select(r => r.CreatedAt)), Previous(requests.Select(r => r.CreatedAt)), "Governance requests created in each period", "/app/governance"),
             new("joined", "Joined this month", registrants.Count(m => m.joined >= monthStart && m.joined <= now), registrants.Count(m => m.joined >= monthStart && m.joined <= now), registrants.Count(m => m.joined >= priorMonth && m.joined < monthStart), "Calendar month vs previous calendar month", "/app/members"),
             new("committees", "Active committees", activeCommittees, InPeriod(committees.Select(c => c.StartsAt)), Previous(committees.Select(c => c.StartsAt)), "Committee terms starting in each period", "/app/committees"),
@@ -145,7 +147,7 @@ public static class PlatformDashboard
         var renewalEligible = members.Count(m=>m.EndsAt>=start&&m.EndsAt<end)+renewals.Count;
         var clubPreview = clubs.OrderByDescending(c=>c.CreatedAt).ThenBy(c=>c.Name).Take(4).Select(c=>new {
             c.Id,c.Name,c.Status,region=nodeById.GetValueOrDefault(Ancestor(c.Id,"Region"))?.Name??"Unassigned",
-            members=active.Where(m=>m.ClubId==c.Id).Select(m=>m.PersonId).Distinct().Count(),officers=current.Count(o=>o.OrgId==c.Id),href="/app/clubs/"+c.Id });
+            members=active.Where(m=>m.ClubId==c.Id).Select(m=>m.PersonId).Distinct().Count(),officers=current.Count(o=>o.OrgId==c.Id)+assigned[c.Id].Count(),href="/app/clubs/"+c.Id });
         var response = new { snapshotAt=now, scope=new { tenant.Id,tenant.Name,authorization="PlatformAdmin",context="Impact International · authorized single organization" },
             dates=new { range=selected,from=startDate,to=endDate,previousFrom=DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(priorStart,zone).DateTime),previousTo=startDate.AddDays(-1),timeZone=tenant.TimeZone },
             metrics,priorities,trend=buckets,

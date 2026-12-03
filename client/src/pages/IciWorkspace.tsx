@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
-import { Activity, CalendarClock, ChartColumnIncreasing, FileText, Network, ShieldCheck, Target, Users } from "lucide-react";
+import { Link, useSearchParams } from "react-router-dom";
+import { Activity, CalendarClock, ChartColumnIncreasing, FileText, Heart, Network, ShieldCheck, Target, Users } from "lucide-react";
 import { api } from "../api";
 import { ErrorBox, Skeleton, useWorkspace } from "../App";
 import { Field, ModalForm, useAction, useDebounce } from "../GovernanceUI";
@@ -70,13 +70,21 @@ export default function IciWorkspace() {
   const { w } = useWorkspace(),
     q = useIci("/context"),
     [tab, setTab] = useState("Overview");
+  const [yearSelection, setYearSelection] = useState<{ workspaceId?: string; year: string }>();
+  const year = yearSelection && yearSelection.workspaceId === w?.id ? yearSelection.year : "";
+  const selectYear = (next: string) => setYearSelection({ workspaceId: w?.id, year: next });
   const requests = useIci("/requests", tab === "Overview");
   const submitted = useIci("/requests?status=Submitted", tab === "Overview");
-  const activities = useIci("/reports", tab === "Overview");
-  useEffect(() => setTab("Overview"), [w?.id]);
+  const activities = useIci("/reports" + (year ? "?financialYear=" + year : ""), tab === "Overview");
+  const [params] = useSearchParams();
+  const requestedTab = params.get("tab");
+  const canOpenTeam = q.data?.capabilities.team === true;
+  useEffect(() => setTab(requestedTab === "team" && canOpenTeam ? "Team & coverage" : "Overview"),
+    [w?.id, requestedTab, canOpenTeam]);
   if (q.isPending) return <Skeleton />;
   if (q.error) return <ErrorBox error={q.error} />;
   const c = q.data;
+  const reportYear = Number(year || c.currentFinancialYear);
   const definition = c.definitions.find((d: any) => d.name === c.role);
   const tabs = [
     "Overview",
@@ -97,7 +105,7 @@ export default function IciWorkspace() {
   ];
   const metrics = [
     { label: "Organizations in scope", value: c.units.length, icon: Network, tab: "Overview", detail: "Active organizational units" },
-    { label: "Activities", value: activities.data?.total, icon: Activity, tab: "Activities", detail: "Current financial year" },
+    { label: "Activities", value: activities.data?.total, icon: Activity, tab: "Activities", detail: `Financial year ${reportYear}–${reportYear + 1}` },
     { label: "Requests", value: requests.data?.total, icon: FileText, tab: "Requests", detail: "Visible across all statuses" },
     { label: "Submitted requests", value: submitted.data?.total, icon: CalendarClock, tab: "Requests", detail: "Currently submitted" },
   ];
@@ -119,6 +127,9 @@ export default function IciWorkspace() {
       </div>
       {tab === "Overview" && (
         <>
+          <div className="pi-toolbar">
+            <FinancialYearSelect current={c.currentFinancialYear} value={year} onChange={selectYear} />
+          </div>
           <section className="pi-kpis leadership-kpis" aria-label="Workspace metrics">
             {metrics.map(({ label, value, icon: Icon, tab: destination, detail }) => (
               <button type="button" className="pi-kpi secondary" key={label} onClick={() => setTab(destination)}>
@@ -127,6 +138,14 @@ export default function IciWorkspace() {
               </button>
             ))}
           </section>
+          {c.fund && <section className="pi-panel" aria-label="Benevolent Fund">
+            <header><Heart /><div><h2>Benevolent Fund</h2><p>Active membership records in your scope</p></div></header>
+            <dl className="ici-fund-counts">
+              <div><dt>Yes</dt><dd>{c.fund.yes.toLocaleString()}</dd></div>
+              <div><dt>No</dt><dd>{c.fund.no.toLocaleString()}</dd></div>
+              {c.fund.unrecorded > 0 && <div><dt>Unrecorded</dt><dd>{c.fund.unrecorded.toLocaleString()}</dd></div>}
+            </dl>
+          </section>}
           <ErrorBox error={requests.error || submitted.error || activities.error} />
         </>
       )}
@@ -263,7 +282,7 @@ export default function IciWorkspace() {
       ) : tab === "Title clearance" ? (
         <Requests key="title-clearance" context={c} initialKind="TitleClearance" />
       ) : tab === "Activities" ? (
-        <Activities context={c} />
+        <Activities context={c} year={year} onYearChange={selectYear} />
       ) : tab === "Members" ? (
         <Members />
       ) : tab === "Transfers" ? (
@@ -1140,10 +1159,12 @@ function RequestForm({ context: c, initial, initialKind, onClose, onSaved }: any
   );
 }
 
-function Activities({ context: c }: any) {
+function Activities({ context: c, year, onYearChange }: {
+  context: { currentFinancialYear: number; units: { id: string; name: string; level: string }[] };
+  year: string;
+  onYearChange: (year: string) => void;
+}) {
   const [org, setOrg] = useState(""),
-    [year, setYear] = useState(""),
-    [currentYear, setCurrentYear] = useState<number>(),
     [search, setSearch] = useState(""),
     [page, setPage] = useState(1);
   const q = useIci(
@@ -1155,14 +1176,11 @@ function Activities({ context: c }: any) {
         page: String(page),
       }),
   );
-  useEffect(() => {
-    if (q.data?.currentFinancialYear) setCurrentYear(q.data.currentFinancialYear);
-  }, [q.data?.currentFinancialYear]);
   return (
     <section className="panel">
       <h2>Authorized activity reports</h2>
       <div className="ici-filters">
-        {currentYear && <FinancialYearSelect current={currentYear} value={year} onChange={value => { setYear(value); setPage(1); }} />}
+        <FinancialYearSelect current={c.currentFinancialYear} value={year} onChange={value => { onYearChange(value); setPage(1); }} />
         <label>
           Region / club
           <select
@@ -1537,12 +1555,10 @@ function Team({ context: c }: any) {
           </button>
         )}
       </div>
-      {!c.capabilities.admin && (
-        <p>
-          Submit team changes through Requests → Leadership team handover.
-          National President cannot replace their own office; Executive Board
-          review is required.
-        </p>
+      {(["National President", "Regional President"].includes(c.role) || c.capabilities.admin) && (
+        <Link className="button secondary" to="/app/leadership/manage-positions">
+          Manage regional and club positions
+        </Link>
       )}
       {q.data?.assignments.map((t: any) => (
         <article className="context-row" key={t.id}>
@@ -1607,6 +1623,9 @@ function Team({ context: c }: any) {
                 });
               qc.invalidateQueries({ queryKey: ["ici"] });
               qc.invalidateQueries({ queryKey: ["workspaces"] });
+              qc.invalidateQueries({ queryKey: ["leadership-center"] });
+              qc.invalidateQueries({ queryKey: ["gov"] });
+              qc.invalidateQueries({ queryKey: ["platform-intelligence"] });
               set(undefined);
             } catch {}
           }}

@@ -47,7 +47,7 @@ public static class IciPolicy
         if (!IsRole(role)) return [];
         var p = new List<string> { "organization.view", "ici.view", "events.view", "events.reports", "finance.self" };
         if (role is "Club President") p.AddRange(["members.view", "members.manage", "members.personal.view", "members.contacts.view", "members.export", "members.import", "members.invite", "members.approve", DuesCenter.View, "directory.view", "leadership.view", "events.manage", "ici.submit"]);
-        if (role is "Regional President") p.AddRange(["members.view", "members.personal.view", "members.contacts.view", "members.approve", "members.transfer.approve", DuesCenter.View, "directory.view", "leadership.view", "events.manage", "governance.approve", "ici.submit", "ici.review"]);
+        if (role is "Regional President") p.AddRange(["members.view", "members.manage", "members.personal.view", "members.contacts.view", "members.approve", "members.transfer.approve", DuesCenter.View, "directory.view", "leadership.view", "events.manage", "governance.approve", "ici.submit", "ici.review"]);
         if (role is "National Vice President") p.AddRange(["members.view", "members.contacts.view", "directory.view", "members.transfer.approve", "ici.review"]);
         if (role is "Office Bearers") p.AddRange(["members.view", "directory.view"]);
         if (AssociationMemberReaders.Contains(role)) p.AddRange(["members.view", "members.personal.view", "members.contacts.view", "directory.view"]);

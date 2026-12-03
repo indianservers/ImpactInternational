@@ -91,14 +91,17 @@ public class IdCardWorker(IServiceScopeFactory scopes, ILogger<IdCardWorker> log
                         {
                             try
                             {
-                                Package(s, job);
+                                if (job.Format == "SharingPdf")
+                                    await PackageSharing(s, job, stop);
+                                else
+                                    Package(s, job);
                                 job.Status = job.Failed > 0 ? "Completed with errors" : "Completed";
                             }
-                            catch (Exception ex)
+                            catch (Exception ex) when (ex is not OperationCanceledException)
                             {
                                 job.Status = "Failed";
                                 job.Error =
-                                    "Packaging failed; retry after checking private storage.";
+                                    ex is ApiError error ? error.Message : "Packaging failed. Check private storage and retry.";
                                 log.LogWarning(ex, "Card job packaging failed {JobId}", job.Id);
                             }
                         }
@@ -108,7 +111,22 @@ public class IdCardWorker(IServiceScopeFactory scopes, ILogger<IdCardWorker> log
                             try
                             {
                                 DigitalCard card;
-                                if (job.ReuseIssued)
+                                if (job.Format == "SharingPdf")
+                                {
+                                    var member = await s.Load(item.MembershipId, actor);
+                                    IdCardService.Eligible(member);
+                                    if (!job.ReuseIssued)
+                                        await s.EnsureStandardCard(member);
+                                    var now = DateTimeOffset.UtcNow;
+                                    card = await db.DigitalCards.SingleOrDefaultAsync(c => c.TenantId == job.TenantId
+                                        && c.MembershipId == member.Id && c.RevokedAt == null
+                                        && (c.ExpiryAt == null || c.ExpiryAt > now)
+                                        && (c.State == "Legacy" && c.TemplateVersionId == null
+                                            || c.State == "Issued" && c.TemplateVersionId != null && c.Files != "{}"), stop)
+                                        ?? throw new ApiError(409, "No current downloadable card for this member.");
+                                    item.CardId = card.Id;
+                                }
+                                else if (job.ReuseIssued)
                                 {
                                     var member = await s.Load(item.MembershipId, actor);
                                     if(member.Status != "Active" || member.EndsAt <= DateTimeOffset.UtcNow) throw new ApiError(409,"Membership no longer eligible.");
@@ -156,7 +174,7 @@ public class IdCardWorker(IServiceScopeFactory scopes, ILogger<IdCardWorker> log
                                     await s.Generate(card, actor);
                                 if (card.State == "Generated")
                                     await s.Issue(card, actor);
-                                if (card.State != "Issued")
+                                if (card.State != "Issued" && !(job.Format == "SharingPdf" && card.State == "Legacy"))
                                     throw new ApiError(
                                         409,
                                         "Item is no longer eligible for issuance."
@@ -206,26 +224,76 @@ public class IdCardWorker(IServiceScopeFactory scopes, ILogger<IdCardWorker> log
         }
     }
 
+    static async Task PackageSharing(IdCardService s, IdCardJob job, CancellationToken stop)
+    {
+        if (job.Success == 0)
+            throw new ApiError(409, "No selected members have a current downloadable card. Check the failed items.");
+        var version = await s.Db.IdCardTemplateVersions.AsNoTracking()
+            .SingleAsync(v => v.Id == job.TemplateVersionId && v.TenantId == job.TenantId, stop);
+        var template = Unpack<IdCardPublished>(version.Layout);
+        var rows = await (from item in s.Db.IdCardJobItems.AsNoTracking()
+                          join member in s.Db.Memberships on item.MembershipId equals member.Id
+                          join card in s.Db.DigitalCards on item.CardId equals card.Id
+                          where item.JobId == job.Id && item.Status == "Succeeded"
+                          orderby member.Club.Name, member.ClubId, item.Ordinal
+                          select new { member.ClubId, MemberId = member.Id, CardId = card.Id, card.State, card.Snapshot })
+                          .ToListAsync(stop);
+        var key = Guid.NewGuid().ToString("N");
+        Directory.CreateDirectory(s.Storage.Root);
+        var path = s.Storage.PathFor(key);
+        try
+        {
+            using var output = File.Create(path);
+            // Enumerate one sheet of snapshots at a time and write PDF pages directly to private storage.
+            IEnumerable<IdCardSnapshot> Snapshots(IEnumerable<(Guid MemberId, Guid CardId, string State, string Snapshot)> cards)
+            {
+                foreach (var card in cards)
+                {
+                    stop.ThrowIfCancellationRequested();
+                    if (card.State == "Issued" && card.Snapshot != "{}")
+                    {
+                        yield return Unpack<IdCardSnapshot>(card.Snapshot);
+                        continue;
+                    }
+                    var member = s.Db.Memberships.AsNoTracking().Include(m => m.Person).Include(m => m.Club)
+                        .Include(m => m.Category).Single(m => m.Id == card.MemberId);
+                    var stored = s.Db.DigitalCards.AsNoTracking().Single(c => c.Id == card.CardId);
+                    yield return s.StandardCardSnapshot(member, stored).GetAwaiter().GetResult();
+                }
+            }
+            var groups = rows.GroupBy(row => row.ClubId)
+                .Select(group => Snapshots(group.Select(row => (row.MemberId, row.CardId, row.State, row.Snapshot))));
+            s.Renderer.PrintGroups(output, template, groups,
+                new IdCardPrintLayout(Sides: template.Design.DoubleSided ? "Duplex" : "Front", CropMarks: false),
+                streamOutput: true);
+            job.OutputKey = key;
+        }
+        catch
+        {
+            File.Delete(path);
+            throw;
+        }
+    }
+
     static void Package(IdCardService s, IdCardJob job)
     {
         var version = s
             .Db.IdCardTemplateVersions.AsNoTracking()
             .Single(v => v.Id == job.TemplateVersionId);
         var template = Unpack<IdCardPublished>(version.Layout);
-        var items = s
-            .Db.IdCardJobItems.AsNoTracking()
-            .Where(i => i.JobId == job.Id && i.Status == "Succeeded")
-            .OrderBy(i => i.Ordinal)
-            .Select(i => i.CardId)
-            .ToArray();
+        var items = (from item in s.Db.IdCardJobItems.AsNoTracking()
+                     join member in s.Db.Memberships on item.MembershipId equals member.Id
+                     where item.JobId == job.Id && item.Status == "Succeeded"
+                     orderby member.Club.Name, member.ClubId, item.Ordinal
+                     select new { item.CardId, member.ClubId }).ToArray();
         var key = Guid.NewGuid().ToString("N");
         Directory.CreateDirectory(s.Storage.Root);
         using var output = File.Create(s.Storage.PathFor(key));
         if (job.Format is "Pdf" or "Print")
         {
-            IEnumerable<IdCardSnapshot> Snapshots()
+            IEnumerable<IdCardSnapshot> Snapshots(IEnumerable<Guid?> ids)
             {
-                foreach (var id in items)
+                foreach (var id in ids)
                 {
                     var json = s
                         .Db.DigitalCards.AsNoTracking()
@@ -247,12 +315,12 @@ public class IdCardWorker(IServiceScopeFactory scopes, ILogger<IdCardWorker> log
                         template.Design.DoubleSided ? "Both" : "Front",
                         CropMarks: false
                     );
-            s.Renderer.Print(output, template, Snapshots(), preset);
+            s.Renderer.PrintGroups(output, template, items.GroupBy(i => i.ClubId).Select(g => Snapshots(g.Select(i => i.CardId))), preset);
         }
         else
         {
             using var zip = new ZipArchive(output, ZipArchiveMode.Create, true);
-            foreach (var id in items)
+            foreach (var id in items.Select(i => i.CardId))
             {
                 var c = s.Db.DigitalCards.AsNoTracking().Single(c => c.Id == id);
                 var files = Unpack<IdCardFiles>(c.Files);

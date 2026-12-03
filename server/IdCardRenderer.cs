@@ -68,17 +68,40 @@ public class IdCardRenderer(CommunicationStorage storage)
 
     public void Pdf(Stream output, IdCardPublished t, IdCardSnapshot snapshot)
     {
-        using var raw = new MemoryStream();
-        using var doc = SKDocument.CreatePdf(raw);
-        foreach (var back in t.Design.DoubleSided ? new[] { false, true } : new[] { false })
+        foreach (var dpi in new[] { 160, 125, 96, 72 })
         {
-            var canvas = doc.BeginPage(t.Design.Width * 72 / 25.4f, t.Design.Height * 72 / 25.4f);
-            canvas.Scale(72 / 25.4f);
-            Draw(canvas, t, snapshot, back);
-            doc.EndPage();
+            using var raw = new MemoryStream();
+            using (var doc = SKDocument.CreatePdf(raw, new SKDocumentPdfMetadata(80)))
+            {
+                foreach (var back in t.Design.DoubleSided ? new[] { false, true } : new[] { false })
+                {
+                    var canvas = doc.BeginPage(t.Design.Width * 72 / 25.4f, t.Design.Height * 72 / 25.4f);
+                    canvas.Scale(72 / 25.4f);
+                    Draw(canvas, t, snapshot, back, pdfDpi: dpi);
+                    doc.EndPage();
+                }
+                doc.Close();
+            }
+            using var sized = new MemoryStream();
+            ExactMediaBox(raw, sized, t.Design.Width, t.Design.Height);
+            if (sized.Length <= 300_000)
+            {
+                sized.Position = 0;
+                sized.CopyTo(output);
+                return;
+            }
         }
-        doc.Close();
-        ExactMediaBox(raw, output, t.Design.Width, t.Design.Height);
+        throw new ApiError(409, "This design cannot fit in a 300 KB PDF. Reduce the size of its artwork.");
+    }
+
+    static SKBitmap? ResizeForPdf(SKBitmap image, float millimeters, int dpi)
+    {
+        var limit = Math.Max(1, (int)Math.Ceiling(millimeters * dpi / 25.4));
+        var scale = Math.Min(1d, limit / (double)Math.Max(image.Width, image.Height));
+        if (scale >= 1) return null;
+        return image.Resize(new SKImageInfo(Math.Max(1, (int)(image.Width * scale)),
+            Math.Max(1, (int)(image.Height * scale)), image.ColorType, image.AlphaType),
+            new SKSamplingOptions(SKFilterMode.Linear));
     }
 
     public void Draw(
@@ -86,7 +109,10 @@ public class IdCardRenderer(CommunicationStorage storage)
         IdCardPublished published,
         IdCardSnapshot snapshot,
         bool back,
-        bool includeBleed = false
+        bool includeBleed = false,
+        SKBitmap? sharedLogo = null,
+        IReadOnlyDictionary<string, SKBitmap>? sharedArtwork = null,
+        int pdfDpi = 0
     )
     {
         var d = published.Design;
@@ -135,36 +161,51 @@ public class IdCardRenderer(CommunicationStorage storage)
                 canvas.ClipRect(rect);
                 paint.ImageFilter = null;
                 paint.Color = SKColor.Parse(e.Color).WithAlpha((byte)(255 * e.Opacity));
-                using var font = new SKFont(Typeface.Value, e.FontSize) { Embolden = e.Bold };
-                var text = IdCardDesign.Resolve(e, snapshot.Values);
-                var line = "";
-                float y = e.FontSize;
-                foreach (var word in text.Replace("\r", "").Replace("\n", " \n ").Split(' '))
+                using var font = new SKFont(Typeface.Value, e.FontSize)
                 {
-                    var next = line.Length == 0 ? word : line + " " + word;
-                    if ((font.MeasureText(next) > e.Width && line.Length > 0) || word == "\n")
+                    Embolden = e.Bold,
+                    Subpixel = true,
+                    LinearMetrics = true,
+                    Hinting = SKFontHinting.None,
+                };
+                var paragraphs = IdCardDesign.Resolve(e, snapshot.Values).Replace("\r", "").Split('\n');
+                var lines = new List<string>();
+                foreach (var paragraph in paragraphs)
+                {
+                    var line = "";
+                    foreach (var word in paragraph.Split(' ', StringSplitOptions.RemoveEmptyEntries))
                     {
-                        Text(line, y);
-                        y += e.FontSize * 1.25f;
-                        line = word == "\n" ? "" : word;
+                        var next = line.Length == 0 ? word : line + " " + word;
+                        if (line.Length > 0 && font.MeasureText(next) > e.Width)
+                        {
+                            lines.Add(line);
+                            line = word;
+                        }
+                        else
+                            line = next;
                     }
-                    else
-                        line = next;
+                    lines.Add(line);
                 }
-                Text(line, y);
-                void Text(string value, float y)
+
+                const float lineSpacing = 1.25f;
+                if (e.FontSize * (1 + (lines.Count - 1) * lineSpacing) > e.Height)
+                    lines = paragraphs.ToList();
+                var widest = lines.Max(line => font.MeasureText(line));
+                var requiredHeight = e.FontSize * (1 + (lines.Count - 1) * lineSpacing);
+                font.Size = e.FontSize * Math.Min(1, Math.Min(e.Width / Math.Max(widest, .01f), e.Height / requiredHeight));
+                for (var index = 0; index < lines.Count; index++)
                 {
+                    var value = lines[index];
                     var width = font.MeasureText(value);
-                    var x =
-                        e.Align == "Center" ? (e.Width - width) / 2
-                        : e.Align == "Right" ? e.Width - width
-                        : 0;
-                    canvas.DrawText(value, x, y, SKTextAlign.Left, font, paint);
+                    var x = e.Align == "Center" ? (e.Width - width) / 2
+                        : e.Align == "Right" ? e.Width - width : 0;
+                    canvas.DrawText(value, x, font.Size * (1 + index * lineSpacing), SKTextAlign.Left, font, paint);
                 }
             }
             else if (e.Kind is "Image" or "Qr")
             {
                 byte[]? bytes = null;
+                var artwork = e.Asset != "" ? sharedArtwork?.GetValueOrDefault(e.Asset) : null;
                 if (e.Kind == "Qr")
                 {
                     using var qr = QRCodeGenerator.GenerateQrCode(
@@ -182,12 +223,16 @@ public class IdCardRenderer(CommunicationStorage storage)
                         e.Asset != ""
                             ? published.Assets.GetValueOrDefault(e.Asset)
                             : snapshot.Images.GetValueOrDefault(e.Binding);
-                    if (key != null && File.Exists(storage.PathFor(key)))
+                    if (artwork == null && !(e.Asset == "" && e.Binding == "association.logo" && sharedLogo != null)
+                        && key != null && File.Exists(storage.PathFor(key)))
                         bytes = File.ReadAllBytes(storage.PathFor(key));
                 }
-                if (bytes != null)
+                if (artwork != null || bytes != null || e.Asset == "" && e.Binding == "association.logo" && sharedLogo != null)
                 {
-                    using var image = SKBitmap.Decode(bytes);
+                    using var decoded = bytes != null ? SKBitmap.Decode(bytes) : null;
+                    using var compact = decoded != null && pdfDpi > 0 && e.Kind != "Qr"
+                        ? ResizeForPdf(decoded, Math.Max(e.Width, e.Height) * e.CropZoom, pdfDpi) : null;
+                    var image = artwork ?? compact ?? decoded ?? sharedLogo;
                     if (image != null)
                     {
                         using var round = new SKRoundRect(
@@ -233,14 +278,64 @@ public class IdCardRenderer(CommunicationStorage storage)
         IdCardPublished template,
         IEnumerable<IdCardSnapshot> snapshots,
         IdCardPrintLayout preset
+    ) => PrintGroups(output, template, [snapshots], preset);
+
+    public void PrintGroups(
+        Stream output,
+        IdCardPublished template,
+        IEnumerable<IEnumerable<IdCardSnapshot>> groups,
+        IdCardPrintLayout preset,
+        bool streamOutput = false
+    )
+    {
+        var artwork = new Dictionary<string, SKBitmap>();
+        try
+        {
+            var sizes = template.Design.Front!.Elements.Concat(template.Design.Back!.Elements)
+                .Where(element => element.Asset != "")
+                .GroupBy(element => element.Asset)
+                .ToDictionary(group => group.Key, group => group.Max(e => Math.Max(e.Width, e.Height) * e.CropZoom));
+            foreach (var (asset, key) in template.Assets)
+            {
+                var path = storage.PathFor(key);
+                if (File.Exists(path) && SKBitmap.Decode(path) is { } bitmap)
+                {
+                    using (bitmap)
+                    {
+                        var compact = ResizeForPdf(bitmap, sizes.GetValueOrDefault(asset, template.Design.Width), 160)
+                            ?? bitmap.Copy();
+                        compact.SetImmutable();
+                        artwork.Add(asset, compact);
+                    }
+                }
+            }
+            PrintSheets(output, template, groups, preset, artwork, streamOutput);
+        }
+        finally
+        {
+            foreach (var bitmap in artwork.Values)
+                bitmap.Dispose();
+        }
+    }
+
+    void PrintSheets(
+        Stream output,
+        IdCardPublished template,
+        IEnumerable<IEnumerable<IdCardSnapshot>> groups,
+        IdCardPrintLayout preset,
+        IReadOnlyDictionary<string, SKBitmap> artwork,
+        bool streamOutput
     )
     {
         var front = IdCardDesign.Positions(template.Design, preset, false);
         var back = IdCardDesign.Positions(template.Design, preset, true);
-        using var raw = new MemoryStream();
-        using var doc = SKDocument.CreatePdf(raw);
-        foreach (var batch in snapshots.Chunk(front.Count))
+        using var raw = streamOutput ? null : new MemoryStream();
+        using var doc = SKDocument.CreatePdf(raw ?? output, new SKDocumentPdfMetadata(88));
+        foreach (var batch in groups.SelectMany(group => group.Chunk(front.Count)))
         {
+            var logoKey = batch[0].Images.GetValueOrDefault("association.logo");
+            using var logo = logoKey != null && File.Exists(storage.PathFor(logoKey))
+                ? SKBitmap.Decode(storage.PathFor(logoKey)) : null;
             foreach (
                 var isBack in preset.Sides == "Front" ? new[] { false }
                 : preset.Sides == "Back" ? new[] { true }
@@ -259,7 +354,8 @@ public class IdCardRenderer(CommunicationStorage storage)
                     canvas.Save();
                     var bleed = preset.IncludeBleed ? template.Design.Bleed : 0;
                     canvas.Translate(pos.X + bleed, pos.Y + bleed);
-                    Draw(canvas, template, batch[i], isBack, preset.IncludeBleed);
+                    Draw(canvas, template, batch[i], isBack, preset.IncludeBleed,
+                        batch[i].Images.GetValueOrDefault("association.logo") == logoKey ? logo : null, artwork, pdfDpi: 160);
                     canvas.Restore();
                     if (preset.CropMarks)
                     {
@@ -301,7 +397,7 @@ public class IdCardRenderer(CommunicationStorage storage)
             }
         }
         doc.Close();
-        ExactMediaBox(raw, output, preset.SheetWidth, preset.SheetHeight);
+        if (raw != null) ExactMediaBox(raw, output, preset.SheetWidth, preset.SheetHeight);
     }
 
     static void ExactMediaBox(MemoryStream raw, Stream output, float width, float height)

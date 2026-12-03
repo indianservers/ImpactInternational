@@ -7,40 +7,51 @@ public record DelegatedPositionInput(string Role, string Portfolio, Guid? Member
 
 public static class DelegatedPositions
 {
-    private static readonly string[] ClubRoles = ["Club President", "Club Secretary", "Club Treasurer"];
+    internal static readonly string[] ClubRoles = ["Club President", "Club Secretary", "Club Treasurer", "Club Manager"];
     private static readonly string[] RegionRoles = ["Regional President", "Regional Director"];
     private static readonly string[] NationalRoles = ["National President", "National Secretary", "National Treasurer"];
-    private static string[] RolesFor(string level) => level switch
+
+    private sealed record Scope(Assignment Assignment, string[] Levels, bool Administrator)
     {
-        "National" => NationalRoles,
-        "Region" => RegionRoles,
-        _ => ClubRoles,
-    };
+        public string[] RolesFor(string level) => level switch
+        {
+            "National" when Administrator => NationalRoles,
+            "Region" => Administrator ? RegionRoles : ["Regional President"],
+            "Club" => ClubRoles,
+            _ => [],
+        };
+    }
 
     public static bool IsClubRole(string role) => ClubRoles.Contains(role);
 
-    private static async Task<(Assignment Assignment, string[] Levels)> Workspace(Access access)
+    public static bool CanManage(string role, bool administrator) =>
+        administrator || role is "National President" or "Regional President";
+
+    private static async Task<Scope> Workspace(Access access)
     {
         var assignment = await access.Workspace("ici.view");
         var role = await IciPolicy.Role(access, assignment);
-        if ((await access.User()).PlatformAdmin)
-            return (assignment, ["National", "Region", "Club"]);
-        Check(role is "National President" or "Regional President", "Only National and Regional Presidents can manage delegated positions.", 403);
-        return (assignment, role == "National President" ? ["Region", "Club"] : ["Club"]);
+        var administrator = await IciPolicy.Administrator(access, assignment);
+        Check(CanManage(role, administrator), "Only authorized administrators and presidents can manage positions.", 403);
+        return new Scope(assignment,
+            administrator ? ["National", "Region", "Club"] : role == "National President" ? ["Region"] : ["Club"],
+            administrator);
     }
 
-    private static IQueryable<Org> Units(Access access, Assignment assignment, string[] levels) =>
-        (levels.Contains("National") ? access.Visible(assignment)
-            : access.Tree(assignment.TenantId, assignment.OrgId)).Where(o => o.Status == "Active"
-            && access.Db.Levels.Any(l => l.Id == o.LevelId && levels.Contains(l.Name)));
+    private static IQueryable<Org> Units(Access access, Scope scope)
+    {
+        var assignment = scope.Assignment;
+        var branch = scope.Administrator ? access.Visible(assignment) : access.Tree(assignment.TenantId, assignment.OrgId);
+        return branch.Where(o => o.Status == "Active" && access.Db.Levels.Any(l => l.Id == o.LevelId && scope.Levels.Contains(l.Name)));
+    }
 
-    private static IQueryable<Membership> Candidates(Access access, Assignment assignment, Org unit, bool isRegion)
+    private static IQueryable<Membership> Candidates(Access access, Assignment assignment, Org unit, bool includeDescendants)
     {
         var subtree = access.Tree(assignment.TenantId, unit.Id).Select(o => o.Id);
         var now = DateTimeOffset.UtcNow;
         return access.Db.Memberships.Where(m => m.TenantId == assignment.TenantId && m.Status == "Active" && m.Club.Status == "Active"
             && (m.EndsAt == null || m.EndsAt > now)
-            && (isRegion ? subtree.Contains(m.ClubId) : m.ClubId == unit.Id)
+            && (includeDescendants ? subtree.Contains(m.ClubId) : m.ClubId == unit.Id)
             && m.Person.UserId != assignment.UserId);
     }
 
@@ -49,34 +60,35 @@ public static class DelegatedPositions
         var api = root.MapGroup("/ici/delegated-positions");
         api.MapGet("/units", async (Access access) =>
         {
-            var (assignment, canManageRegions) = await Workspace(access);
-            return await Units(access, assignment, canManageRegions).OrderBy(o => o.Name)
+            var scope = await Workspace(access);
+            return await Units(access, scope).OrderBy(o => o.Name)
                 .Select(o => new { o.Id, o.Name, o.Code, o.ParentId, Level = access.Db.Levels.Where(l => l.Id == o.LevelId).Select(l => l.Name).First() })
                 .ToListAsync();
         });
 
         api.MapGet("/{orgId:guid}", async (Guid orgId, Access access) =>
         {
-            var (assignment, canManageRegions) = await Workspace(access);
-            var (unit, level) = await Unit(access, assignment, canManageRegions, orgId);
-            var allowedRoles = RolesFor(level);
+            var scope = await Workspace(access);
+            var (unit, level) = await Unit(access, scope, orgId);
+            var allowedRoles = scope.RolesFor(level);
             var holders = await (from holder in access.Db.Assignments
                                  join role in access.Db.Roles on holder.RoleId equals role.Id
                                  join user in access.Db.Users on holder.UserId equals user.Id
-                                 where holder.TenantId == assignment.TenantId && holder.OrgId == unit.Id
+                                 where holder.TenantId == scope.Assignment.TenantId && holder.OrgId == unit.Id
                                      && allowedRoles.Contains(role.Name)
                                  orderby user.Name
                                  select new { holder.Id, Role = role.Name, Portfolio = holder.IciPortfolio, user.Name }).ToListAsync();
-            return new { roles = allowedRoles, portfolios = level == "Region" ? IciPolicy.ActivityPortfolios : [], holders };
+            return new { roles = allowedRoles, portfolios = allowedRoles.Contains("Regional Director") ? IciPolicy.ActivityPortfolios : [], holders };
         });
 
         api.MapGet("/{orgId:guid}/members", async (Guid orgId, string? search, Access access, int page = 1) =>
         {
-            var (assignment, canManageRegions) = await Workspace(access);
-            var (unit, level) = await Unit(access, assignment, canManageRegions, orgId);
-            var members = Candidates(access, assignment, unit, level != "Club");
+            var scope = await Workspace(access);
+            var (unit, level) = await Unit(access, scope, orgId);
+            var members = Candidates(access, scope.Assignment, unit, level != "Club");
             if (!string.IsNullOrWhiteSpace(search))
             {
+                Check(search.Length <= 100, "Search by a name or membership number up to 100 characters.");
                 var term = search.Trim().ToLowerInvariant();
                 members = members.Where(m => m.Person.SearchName.Contains(term) || m.Number.ToLower().Contains(term));
             }
@@ -94,13 +106,17 @@ public static class DelegatedPositions
 
         api.MapPut("/{orgId:guid}", async (Guid orgId, DelegatedPositionInput input, Access access) =>
         {
-            var (assignment, canManageRegions) = await Workspace(access);
+            var scope = await Workspace(access);
+            var assignment = scope.Assignment;
             await using var transaction = await access.Mutation(assignment);
-            var (unit, level) = await Unit(access, assignment, canManageRegions, orgId);
-            Check(RolesFor(level).Contains(input.Role), "Choose a position for this unit.", 403);
+            Check(await access.Db.Assignments.AnyAsync(a => a.Id == assignment.Id) && await access.Effective(assignment),
+                "This workspace no longer has assignment authority.", 403);
+            var (unit, level) = await Unit(access, scope, orgId);
+            Check(scope.RolesFor(level).Contains(input.Role), "Choose a position for this unit.", 403);
             Check(input.Role == "Regional Director" ? IciPolicy.ActivityPortfolios.Contains(input.Portfolio) : input.Portfolio == "",
                 "Choose a valid portfolio for this position.");
-            var role = await access.Db.Roles.SingleAsync(r => r.TenantId == assignment.TenantId && r.Name == input.Role);
+            var role = await access.Db.Roles.SingleOrDefaultAsync(r => r.TenantId == assignment.TenantId && r.Name == input.Role)
+                ?? throw new ApiError(409, "This role has not been configured for the association.");
             var occupants = await access.Db.Assignments.Where(a => a.TenantId == assignment.TenantId && a.OrgId == unit.Id
                 && a.RoleId == role.Id && a.IciPortfolio == input.Portfolio).Take(2).ToListAsync();
             Check(occupants.Count < 2, "Multiple holders exist for this position. Resolve the duplicate assignments in administration.", 409);
@@ -110,7 +126,7 @@ public static class DelegatedPositions
             Membership? member = null;
             if (input.MembershipId.HasValue)
             {
-                member = await Candidates(access, assignment, unit, level != "Club").Include(m => m.Person).SingleOrDefaultAsync(m => m.Id == input.MembershipId && m.Person.UserId != null);
+                member = await Candidates(access, scope.Assignment, unit, level != "Club").Include(m => m.Person).SingleOrDefaultAsync(m => m.Id == input.MembershipId && m.Person.UserId != null);
                 Check(member != null, "Choose an active member with a linked account in this unit.", 404);
                 if (current?.UserId == member!.Person.UserId)
                     return Results.NoContent();
@@ -138,9 +154,9 @@ public static class DelegatedPositions
         });
     }
 
-    private static async Task<(Org Unit, string Level)> Unit(Access access, Assignment assignment, string[] levels, Guid id)
+    private static async Task<(Org Unit, string Level)> Unit(Access access, Scope scope, Guid id)
     {
-        var unit = await Units(access, assignment, levels).SingleOrDefaultAsync(o => o.Id == id);
+        var unit = await Units(access, scope).SingleOrDefaultAsync(o => o.Id == id);
         Check(unit != null, "Unit is outside your authority.", 404);
         var level = await access.Db.Levels.Where(l => l.Id == unit!.LevelId).Select(l => l.Name).SingleAsync();
         return (unit!, level);

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
 import { ErrorBox, PageHeader, Skeleton, useWorkspace } from "../App";
@@ -10,10 +11,11 @@ type Candidate = { id: string; name: string; number: string; club: string; accou
 
 export default function DelegatedPositions() {
   const { w, me } = useWorkspace();
-  return <PositionWorkspace key={w?.id} preferredLevel={me?.platformAdmin ? "National" : w?.role === "National President" ? "Region" : "Club"} />;
+  const administrator = !!me?.platformAdmin || ["Association Super Admin", "Main Admin"].includes(w?.role ?? "");
+  return <PositionWorkspace key={w?.id} administrator={administrator} preferredLevel={administrator ? "National" : w?.role === "National President" ? "Region" : "Club"} />;
 }
 
-function PositionWorkspace({ preferredLevel }: { preferredLevel: string }) {
+function PositionWorkspace({ preferredLevel, administrator }: { preferredLevel: string; administrator: boolean }) {
   const { w } = useWorkspace();
   const units = useQuery<Unit[]>({
     queryKey: ["delegated-position-units", w?.id],
@@ -27,7 +29,9 @@ function PositionWorkspace({ preferredLevel }: { preferredLevel: string }) {
     (unit.name + " " + unit.code).toLowerCase().includes(unitSearch.trim().toLowerCase())) ?? [];
 
   return <>
-    <PageHeader title="Manage positions" description="Choose a unit, select a post, and assign an active member." />
+    <PageHeader title="Assign ICI roles" description="Choose a unit, select a post, and assign an active member.">
+      {administrator && <Link className="button secondary" to="/app/ici?tab=team">All ICI roles and coverage</Link>}
+    </PageHeader>
     <ErrorBox error={units.error} />
     {units.isPending && <Skeleton />}
     {units.data && <section className="panel form-stack">
@@ -82,6 +86,9 @@ function PositionEditor({ orgId, showClub }: { orgId: string; showClub: boolean 
         client.invalidateQueries({ queryKey: ["delegated-positions", w?.id, orgId] }),
         client.invalidateQueries({ queryKey: ["ici"] }),
         client.invalidateQueries({ queryKey: ["workspaces"] }),
+        client.invalidateQueries({ queryKey: ["leadership-center"] }),
+        client.invalidateQueries({ queryKey: ["gov", w?.id, "/administration/dashboard"] }),
+        client.invalidateQueries({ queryKey: ["platform-intelligence"] }),
       ]);
     },
   });
@@ -101,7 +108,7 @@ function PositionEditor({ orgId, showClub }: { orgId: string; showClub: boolean 
       </select></label>
       {slot && holders.length > 1 && <p>Multiple holders are assigned. Resolve the duplicate assignments in administration.</p>}
       {slot && holders.length < 2 && <>
-        <label>Find member<input value={search} onChange={e => { setSearch(e.target.value); setCandidate(""); setPage(1); }} placeholder="Name or membership ID" /></label>
+        <label>Find member<input maxLength={100} value={search} onChange={e => { setSearch(e.target.value); setCandidate(""); setPage(1); }} placeholder="Name or membership ID" /></label>
         <label>Member<select required value={candidate} onChange={e => setCandidate(e.target.value)}>
           <option value="">{members.isPending ? "Loading members…" : "Choose a member"}</option>
           {members.data?.items.map(member => <option key={member.id} value={member.id} disabled={!member.accountLinked}>{member.name} · {member.number}{showClub ? " · " + member.club : ""}{member.accountLinked ? "" : " · Account required"}</option>)}

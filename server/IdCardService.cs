@@ -28,7 +28,8 @@ public record IdCardSelection(
     string MemberStatus = "",
     string CardStatus = "",
     DateTimeOffset? ExpiryFrom = null,
-    DateTimeOffset? ExpiryTo = null
+    DateTimeOffset? ExpiryTo = null,
+    string[]? MemberNumbers = null
 );
 
 public record IdCardJobInput(
@@ -88,6 +89,33 @@ public class IdCardService(
         await Db.IdCardPolicies.SingleOrDefaultAsync(p => p.TenantId == tenant)
         ?? new() { TenantId = tenant };
 
+    public async Task<IdCardPublished> StandardDesign(Guid tenant)
+    {
+        var policy = await Policy(tenant);
+        var layout = await (
+            from version in Db.IdCardTemplateVersions
+            join template in Db.CertificateTemplates on version.TemplateId equals template.Id
+            join org in Db.Orgs on version.OrgId equals org.Id
+            where version.Id == policy.DefaultTemplateVersionId && version.TenantId == tenant
+                && org.ParentId == null && template.Active
+            select version.Layout).SingleOrDefaultAsync();
+        if (layout != null)
+        {
+            var published = Unpack<IdCardPublished>(layout);
+            if (published.Design.CategoryId == null && published.Design.PositionId == null)
+                return published;
+        }
+        // Standard membership cards may use association artwork without issuing an official template version.
+        var standardLayout = await (
+            from setting in Db.OrganizationSettings
+            join org in Db.Orgs on setting.OrgId equals org.Id
+            where setting.TenantId == tenant && org.ParentId == null && setting.Key == "idcard.standard-design"
+            select setting.Value).SingleOrDefaultAsync();
+        if (standardLayout != null)
+            return Unpack<IdCardPublished>(standardLayout);
+        return new(IdCardDesign.Default(), new());
+    }
+
     public async Task<IdCardTemplateVersion> Version(Guid id, Assignment w) =>
         await Db.IdCardTemplateVersions.SingleOrDefaultAsync(v =>
             v.Id == id && v.TenantId == w.TenantId
@@ -125,6 +153,35 @@ public class IdCardService(
             "Only an active, unexpired membership can receive an official card.",
             409
         );
+
+    public async Task EnsureStandardCard(Membership membership)
+    {
+        Eligible(membership);
+        var hasCardHistory = Db.DigitalCards.Where(c => c.TenantId == membership.TenantId
+            && c.MembershipId == membership.Id);
+        if (await hasCardHistory.AnyAsync()) return;
+
+        await Members.Lock(membership.Id);
+        await Db.Entry(membership).ReloadAsync();
+        Eligible(membership);
+        if (!await hasCardHistory.AnyAsync())
+        {
+            Members.Card(membership);
+            await Db.SaveChangesAsync();
+        }
+    }
+
+    public async Task<IdCardSnapshot> StandardCardSnapshot(Membership membership, DigitalCard card)
+    {
+        var snapshot = await Snapshot(membership, card);
+        var values = snapshot.Values;
+        values["card.qr_code"] = values["card.qr_code"].Replace("/verify/id/", "/verify?token=");
+        values["card.serial_number"] = string.IsNullOrEmpty(card.Serial) ? membership.Number : card.Serial;
+        var expiry = card.ExpiryAt ?? membership.EndsAt;
+        values["card.expiry_date"] = expiry?.ToString("yyyy-MM-dd") ?? "";
+        values["card.expiry_month_year"] = expiry?.ToString("MMMM yyyy", System.Globalization.CultureInfo.InvariantCulture) ?? "";
+        return snapshot;
+    }
 
     public void Audit(
         Guid tenant,
@@ -210,6 +267,17 @@ public class IdCardService(
         return new(d, assets);
     }
 
+    private static readonly Lazy<byte[]> CardLogo = new(() =>
+    {
+        using var stream = typeof(IdCardService).Assembly.GetManifestResourceStream(
+            "Clubs.Api.Assets.Brand.impact-logo.webp");
+        if (stream == null) return [];
+        using var bitmap = SKBitmap.Decode(stream);
+        using var sized = bitmap.Resize(new SKSizeI(256, 256), new SKSamplingOptions(SKFilterMode.Linear));
+        using var png = sized.Encode(SKEncodedImageFormat.Png, 100);
+        return png.ToArray();
+    });
+
     public async Task<IdCardSnapshot> Snapshot(Membership m, DigitalCard card)
     {
         var tenant = await Db.Tenants.SingleAsync(t => t.Id == m.TenantId);
@@ -261,18 +329,13 @@ public class IdCardService(
         // Existing published cards keep their legacy key while receiving the current region.
         values["member.district_name"] = values["member.region_name"];
         var images = new Dictionary<string, string>();
-        using (var logo = typeof(IdCardService).Assembly.GetManifestResourceStream("Clubs.Api.Assets.Brand.impact-logo.webp"))
+        var logo = CardLogo.Value;
+        if (logo.Length > 0)
         {
-            if (logo != null)
-            {
-                using var buffer = new MemoryStream();
-                await logo.CopyToAsync(buffer);
-                var bytes = buffer.ToArray();
-                var key = IntelligenceKnowledge.HashBytes(bytes)[..32].ToLowerInvariant();
-                Directory.CreateDirectory(storage.Root);
-                if (!File.Exists(storage.PathFor(key))) await File.WriteAllBytesAsync(storage.PathFor(key), bytes);
-                images["association.logo"] = key;
-            }
+            var key = IntelligenceKnowledge.HashBytes(logo)[..32].ToLowerInvariant();
+            Directory.CreateDirectory(storage.Root);
+            if (!File.Exists(storage.PathFor(key))) await File.WriteAllBytesAsync(storage.PathFor(key), logo);
+            images["association.logo"] = key;
         }
 
         if (m.Person.Photo != null)

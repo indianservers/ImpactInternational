@@ -5,3 +5,130 @@
 .lp-mini-kpis>a{display:block;padding:17px 20px;background:#fff;border:1px solid #eee3f6;border-radius:11px;color:#9a80ab;font-size:10px}.lp-mini-kpis>a strong{font-size:25px}.lp-mini-kpis>a:hover{border-color:#c5a6df}
 
 .lp-center .lp-filter-toggle{display:none!important}@media(max-width:650px){.lp-center .lp-filter-toggle{display:inline-flex!important;align-items:center;gap:7px}.lp-filters:not(.expanded){display:none}.lp-heading-actions{gap:7px}.lp-heading-actions button{padding:9px 10px;font-size:10px}}
+
+/* Keep Leadership surfaces and their foregrounds in the same theme. */
+.lp-center {
+  --lp-bg: #f6f4fb;
+  --lp-surface: #fff;
+  --lp-tint: #f0eaf8;
+  --lp-ink: #251a3a;
+  --lp-muted: #5c506d;
+  --lp-border: #dcd3e8;
+  --lp-accent: #633888;
+  --lp-table-head: #282044;
+  --lp-table-label: #f5efff;
+  background: var(--lp-bg);
+  color: var(--lp-ink);
+}
+
+:root[data-theme=dark] .lp-center {
+  --lp-bg: #101827;
+  --lp-surface: #182438;
+  --lp-tint: #242f48;
+  --lp-ink: #edf2ff;
+  --lp-muted: #bcc8dd;
+  --lp-border: #394864;
+  --lp-accent: #d6b8ff;
+  --lp-table-head: #273650;
+  --lp-table-label: #edf2ff;
+}
+
+.lp-center :is(.lp-panel, .lp-filters, .lp-kpis > a, .lp-mini-kpis > a, .lp-branches > article) {
+  background: var(--lp-surface);
+  border-color: var(--lp-border);
+  color: var(--lp-ink);
+}
+
+.lp-center :is(.lp-heading h1, .lp-panel h2, .lp-empty h3) {
+  color: var(--lp-ink);
+}
+
+.lp-center :is(.lp-heading p, .lp-filters > label, .lp-panel > header p, .lp-panel > p,
+  .lp-empty p, .lp-empty-inline, .lp-kpis small, .lp-unit-button small,
+  .lp-branches .lp-branch-team small, .lp-three-grid p, .lp-three-grid small,
+  .lp-timeline p, .lp-timeline small, .lp-footer, .lp-footer small) {
+  color: var(--lp-muted);
+}
+
+.lp-center :is(.lp-primary-tabs a, .lp-secondary-tabs a.active, .lp-filters input, .lp-filters select) {
+  background: var(--lp-tint);
+  border-color: var(--lp-border);
+  color: var(--lp-ink);
+}
+
+.lp-center .lp-primary-tabs a.active {
+  background: #57327e;
+  color: #fff;
+}
+
+.lp-center :is(.lp-secondary-tabs a, .lp-actions a, .lp-unit-button .lp-level, .lp-empty > svg) {
+  color: var(--lp-accent);
+}
+
+.app-shell .lp-center :is(.lp-unit-button, .lp-branch-team button, .lp-timeline > button, .lp-level-counts button) {
+  color: var(--lp-ink) !important;
+}
+
+.app-shell .lp-center :is(.lp-branch-team button, .lp-level-counts button) {
+  background: var(--lp-tint) !important;
+  border-color: var(--lp-border);
+}
+
+.lp-center .lp-panel th {
+  background: var(--lp-table-head);
+  color: var(--lp-table-label);
+  border-color: var(--lp-border);
+}
+
+.lp-center .lp-panel td {
+  background: var(--lp-surface);
+  color: var(--lp-ink);
+  border-color: var(--lp-border);
+}
+
+.lp-center .lp-panel tbody tr:hover td {
+  background: var(--lp-tint);
+}
+
+.lp-center :is(.lp-banner, .lp-root-card) :is(h2, h3, span, small, p) {
+  color: #f5efff;
+}
+
+.lp-center .lp-footer {
+  background: var(--lp-surface);
+  border: 1px solid var(--lp-border);
+}
+
+.lp-center .lp-footer summary {
+  color: var(--lp-accent);
+}
+
+.app-shell .lp-center button.lp-gold {
+  color: #21172f !important;
+}
+
+.lp-center :is(a, button, input, select, summary):focus-visible {
+  outline: 2px solid var(--lp-accent);
+  outline-offset: 3px;
+}
+
+.lp-center .lp-table {
+  background: var(--lp-surface);
+  border-color: var(--lp-border);
+}
+
+.lp-center :is(.lp-table td small, .page-sections-pager) {
+  color: var(--lp-muted);
+}
+
+.lp-center .page-sections :is(.page-sections-nav, .page-sections-pager) button {
+  background: var(--lp-surface) !important;
+  color: var(--lp-ink) !important;
+  border-color: var(--lp-border) !important;
+}
+
+.lp-center .page-sections-nav button[aria-current=page] {
+  background: var(--lp-tint) !important;
+  color: var(--lp-accent) !important;
+  border-color: var(--lp-accent) !important;
+}

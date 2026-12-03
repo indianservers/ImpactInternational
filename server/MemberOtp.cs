@@ -118,6 +118,7 @@ public static class MemberOtp
     {
         api.MapPost("/auth/otp/request", async (OtpRequest input, Db db, Access access, IDataProtectionProvider dp, IConfiguration config, IHostEnvironment env) =>
         {
+            Check(!FirebaseGoogleVerifier.Enabled(config), "Sign in with Google.", 403);
             Check(config.GetValue("Authentication:MemberOtpEnabled", true), "Email OTP login is temporarily paused. Sign in using your password.", 503);
             Check((input.Identifier?.Length ?? 0) is > 2 and <= 200, "Enter your membership ID, registered email, or phone number.");
             Check(!string.IsNullOrWhiteSpace(config["Smtp:Host"]) || env.IsDevelopment(), "Email OTP is awaiting Amazon SES setup. Please contact your administrator.", 503);
@@ -152,6 +153,7 @@ public static class MemberOtp
 
         api.MapPost("/auth/otp/verify", async (OtpVerify input, Db db, Access access, MembershipService membership, IDataProtectionProvider dp, HttpContext http, IHostEnvironment env, IConfiguration config) =>
         {
+            Check(!FirebaseGoogleVerifier.Enabled(config), "Sign in with Google.", 403);
             Check(config.GetValue("Authentication:MemberOtpEnabled", true), "Email OTP login is temporarily paused. Sign in using your password.", 503);
             await using var tx = await db.Database.BeginTransactionAsync();
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtext({input.ChallengeId.ToString()}))");

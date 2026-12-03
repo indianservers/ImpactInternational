@@ -258,10 +258,6 @@ public static class IdCardDesign
     {
         Validate(d);
         var enabled = d.DoubleSided ? new[] { d.Front!, d.Back! } : new[] { d.Front! };
-        Check(
-            enabled.Any(side => side.Elements.Any(e => e.Kind == "Qr")),
-            "Add a secure verification QR to an enabled side before publishing."
-        );
         foreach (var side in enabled)
             for (var n = 0; n < side.Elements.Length; n++)
             {

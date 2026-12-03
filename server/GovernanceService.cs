@@ -395,7 +395,7 @@ public class GovernanceService(
                 "Invalid revised term."
             );
             await ValidateDocument(input.DocumentId, w, p.OrgId);
-            await ValidateGrant(p.GrantRoleId, w);
+            await ValidateGrant(p.GrantRoleId, w, p.PositionTitle);
             if (input.TermId != null)
             {
                 var term = await Db.LeadershipTerms.SingleOrDefaultAsync(x =>
@@ -689,7 +689,7 @@ public class GovernanceService(
                 && r.Notes.Length <= 4000,
             "Invalid appointment details."
         );
-        await ValidateGrant(p.GrantRoleId, w);
+        await ValidateGrant(p.GrantRoleId, w, p.Title);
         await ValidateDocument(r.DocumentId, w, r.OrgId);
         var a = new OfficerAppointment
         {
@@ -738,7 +738,7 @@ public class GovernanceService(
         return a;
     }
 
-    public async Task ValidateGrant(Guid? role, Assignment w)
+    public async Task ValidateGrant(Guid? role, Assignment w, string? appointmentTitle = null)
     {
         if (role == null)
             return;
@@ -749,13 +749,22 @@ public class GovernanceService(
             403
         );
         var r = await Db.Roles.SingleOrDefaultAsync(x => x.Id == role && x.TenantId == w.TenantId);
-        Check(r == null || !IciPolicy.IsRole(r.Name), "Assign ICI access through the role workspace so portfolio, region coverage and handover rules are applied.", 409);
+        if (r != null && IciPolicy.IsRole(r.Name))
+        {
+            Check(IsPresidentAppointment(r.Name, appointmentTitle)
+                && await IciPolicy.Administrator(A, w),
+                "Assign this office in Manage positions so its portfolio and coverage are applied.", 409);
+            return;
+        }
         Check(
             r != null && r.Permissions.All(grants.Contains),
             "The configured access exceeds your authority.",
             403
         );
     }
+
+    private static bool IsPresidentAppointment(string role, string? title) =>
+        role == title && role is "National President" or "Regional President" or "Club President";
 
     public async Task Capacity(OfficerAppointment p, int? maximum)
     {
@@ -852,8 +861,14 @@ public class GovernanceService(
                 && x.UserId == person.UserId
                 && x.RoleId == p.GrantRoleId
             );
-            Check(exists || !await Db.Roles.AnyAsync(r => r.Id == p.GrantRoleId && IciPolicy.Roles.Select(d => d.Name).Contains(r.Name)),
-                "Assign ICI access through the role workspace so portfolio, coverage and handover rules are applied.", 409);
+            var role = await Db.Roles.Where(r => r.Id == p.GrantRoleId && r.TenantId == p.TenantId)
+                .Select(r => r.Name).SingleAsync();
+            if (!exists && IciPolicy.IsRole(role))
+            {
+                Check(IsPresidentAppointment(role, pos.Title),
+                    "Assign this office in Manage positions so its portfolio and coverage are applied.", 409);
+                await IciPolicy.ValidateAssignment(A, p.TenantId, p.OrgId, role, "", "", []);
+            }
             if (!exists)
                 Db.Assignments.Add(
                     new()
@@ -1059,7 +1074,7 @@ public class GovernanceService(
                 var p = await Db.OfficerAppointments.SingleAsync(x =>
                     x.Id == r.AppointmentId && x.TenantId == w.TenantId
                 );
-                await ValidateGrant(p.GrantRoleId, w);
+                await ValidateGrant(p.GrantRoleId, w, p.PositionTitle);
                 Check(
                     await ApprovalEngine.PlatformAuthority(Db, w) || (await Db.Persons.SingleAsync(x => x.Id == p.PersonId)).UserId != w.UserId,
                     "You cannot approve your own office.",

@@ -80,9 +80,23 @@ public static class IciEndpoints
             var units = await (from o in a.Visible(w) join l in a.Db.Levels on o.LevelId equals l.Id where o.Status == "Active" orderby o.Name select new { o.Id, o.Name, o.ParentId, level = l.Name }).ToListAsync();
             var ancestors = new List<object>(); Guid? id = w.OrgId;
             for (var depth = 0; id != null && depth < 8; depth++) { var node = await (from o in a.Db.Orgs join l in a.Db.Levels on o.LevelId equals l.Id where o.Id == id && o.TenantId == w.TenantId select new { o.Id, o.Name, o.ParentId, level = l.Name }).SingleOrDefaultAsync(); if (node == null) break; ancestors.Add(node); id = node.ParentId; }
+            var root = await a.Db.Orgs.SingleAsync(o => o.TenantId == w.TenantId && o.ParentId == null);
+            var currentFinancialYear = TimeZoneInfo.ConvertTime(
+                ActivityPolicy.FinancialYear(root).Start, TimeZoneInfo.FindSystemTimeZoneById(root.TimeZone)).Year;
+            object? fund = null;
+            if (grants.Contains("members.view"))
+            {
+                var now = DateTimeOffset.UtcNow;
+                var visible = a.VisibleIds(w);
+                fund = await LeadershipCenter.BenevolentFundCounts(a.Db.Memberships.Where(m =>
+                    m.TenantId == w.TenantId && visible.Contains(m.ClubId) && m.Status == "Active"
+                    && (m.EndsAt == null || m.EndsAt > now)));
+            }
             return new
             {
                 role,
+                currentFinancialYear,
+                fund,
                 portfolio = w.IciPortfolio,
                 slot = w.IciSlot,
                 definitions = IciPolicy.Roles,

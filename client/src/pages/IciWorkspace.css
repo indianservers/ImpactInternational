@@ -188,3 +188,20 @@
     grid-template-columns: 1fr;
   }
 }
+.ici-fund-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px 44px;
+  margin: 0;
+  padding: 16px 20px;
+}
+.ici-fund-counts dt {
+  color: var(--pi-muted);
+}
+.ici-fund-counts dd {
+  margin: 3px 0 0;
+  color: var(--pi-ink);
+  font-size: 23px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}

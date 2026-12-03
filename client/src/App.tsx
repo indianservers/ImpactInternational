@@ -323,7 +323,7 @@ function Shell() {
   const showDues = canOpenTab(duesTab, w?.permissions || [], experience.data?.disabledFeatures || []);
   const duesSelected = showDues && matchesTab(location.pathname, duesTab.to);
   const showPositions = !!w && (me.data?.platformAdmin ||
-    w.permissions.includes("ici.view") && ["National President", "Regional President"].includes(w.role));
+    w.permissions.includes("ici.view") && ["Association Super Admin", "Main Admin", "National President", "Regional President"].includes(w.role));
   const positionsSelected = location.pathname === "/app/leadership/manage-positions";
   const phoneTabs = ["home", "people", ...(showDues ? ["dues"] : ["leadership"]), "activities"]
     .flatMap(id => {

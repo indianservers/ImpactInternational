@@ -14,7 +14,7 @@ import {
   RefreshCw,
   Search,
 } from "lucide-react";
-import { api } from "../api";
+import { api, apiDownload } from "../api";
 import { useWorkspace, ErrorBox, Skeleton } from "../App";
 import CardDesigner from "./CardDesigner";
 import "./IdCards.css";
@@ -157,7 +157,7 @@ function TemplateThumb({ template }: any) {
           <g
             key={e.id}
             transform={
-              "translate(" + e.x + "," + e.y + ") rotate(" + e.rotation + ")"
+              `translate(${e.x ?? 0},${e.y ?? 0}) rotate(${e.rotation ?? 0})`
             }
             opacity={e.opacity}
           >
@@ -185,12 +185,16 @@ function TemplateThumb({ template }: any) {
                 {e.binding === "member.full_name"
                   ? "Member name"
                   : e.binding === "member.member_id"
-                    ? "MEMBERSHIP ID"
+                    ? "ICI-0001"
                     : e.binding === "member.club_name"
                       ? "Your community"
                       : e.binding === "association.name"
                         ? "Impact International"
-                        : e.binding || e.text}
+                        : e.binding === "card.issue_date"
+                          ? "2026-04-01"
+                          : e.binding === "card.expiry_date"
+                            ? "2027-03-31"
+                            : e.text || e.binding}
               </text>
             ) : e.kind === "Rect" ? (
               <rect
@@ -252,7 +256,7 @@ export default function IdCards() {
   const { w } = useWorkspace();
   return (
     <div className="id-cards">
-      <ModuleNavigation root={root} label="ID cards" items={[["", "Overview", "members.cards"], ["templates", "Templates", "cards.design"], ["issuances", "Issued cards", "cards.issue"], ["bulk", "Bulk generation", "cards.bulk"], ["print", "Print studio", "cards.design"], ["settings", "Settings", "cards.settings"]]} groups={{"Cards": ["", "issuances", "bulk"], "Design & print": ["templates", "print"], "Settings": ["settings"]}} permissions={w?.permissions || []} />
+      <ModuleNavigation root={root} label="ID cards" items={[["", "Overview", "members.cards"], ["templates", "Templates", "cards.design"], ["issuances", "Issued cards", "cards.issue"], ["bulk", "Bulk selection & download", "cards.bulk"], ["print", "Print studio", "cards.design"], ["settings", "Settings", "cards.settings"]]} groups={{"Cards": ["", "issuances", "bulk"], "Design & print": ["templates", "print"], "Settings": ["settings"]}} permissions={w?.permissions || []} />
       <Routes>
         <Route index element={<Dashboard />} />
         <Route path="templates" element={<Templates />} />
@@ -589,6 +593,10 @@ function Templates() {
 function Issuances() {
   const q = useData(base + "/issuances"),
     a = useAction();
+  const { w } = useWorkspace();
+  const [downloadNumber, setDownloadNumber] = useState("");
+  const [downloadBusy, setDownloadBusy] = useState(false);
+  const [downloadError, setDownloadError] = useState<unknown>();
   const [create, setCreate] = useState(false),
     [selected, setSelected] = useState(""),
     [query, setQuery] = useState("");
@@ -603,6 +611,27 @@ function Issuances() {
           </button>
         }
       />
+      {w?.permissions.includes("cards.bulk") && <form className="card-form" onSubmit={async e => {
+        e.preventDefault();
+        const number = downloadNumber.trim().toUpperCase();
+        if (!number || downloadBusy) return;
+        setDownloadBusy(true);
+        setDownloadError(undefined);
+        try {
+          await apiDownload(base + "/sharing-pdf?individual=true", {orgId: w.orgId, memberNumbers: [number]}, number + ".pdf");
+        } catch (error) {
+          setDownloadError(error);
+        } finally {
+          setDownloadBusy(false);
+        }
+      }}>
+        <Field label="Membership number"><input required maxLength={50} placeholder="ICI-0001"
+          value={downloadNumber} onChange={e => setDownloadNumber(e.target.value)}/></Field>
+        <button type="submit" className="card-primary" disabled={downloadBusy || !downloadNumber.trim()}>
+          <Download size={16}/>{downloadBusy ? "Preparing PDF…" : "Download member ID card"}
+        </button>
+        <ErrorBox error={downloadError}/>
+      </form>}
       <input
         className="card-search"
         placeholder="Search this page by member or serial…"
@@ -935,7 +964,8 @@ function Bulk() {
     options = useData(base + "/options"),
     a = useAction(),
     { w } = useWorkspace();
-  const [org, setOrg] = useState(""),
+  const [scope, setScope] = useState(""),
+    [org, setOrg] = useState(""),
     [category, setCategory] = useState(""),
     [template, setTemplate] = useState(""),
     [format, setFormat] = useState("Zip"),
@@ -949,14 +979,30 @@ function Bulk() {
     [to, setTo] = useState("");
   const presets = useData(base + "/print-presets"),
     [preset, setPreset] = useState("");
+  const [sharing, setSharing] = useState(false);
+  const [shareError, setShareError] = useState<unknown>();
+  const specified = memberIds.trim().split(/[\s,;]+/).filter(Boolean);
+  const isUuid = (id: string) => /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id);
+  const guids = specified.filter(isUuid);
+  const numbers = specified.filter(id => !isUuid(id));
+  const organizations: Row[] = options.data?.organizations ?? [];
+  const regions = organizations.filter(o => ["region", "regional"].includes(String(o.level).trim().toLowerCase()));
+  const clubs = organizations.filter(o => String(o.level).trim().toLowerCase() === "club");
+  const availableScopes = [
+    { value: "region", label: "By region", units: regions },
+    { value: "club", label: "By club", units: clubs },
+    { value: "workspace", label: "Entire workspace", units: [] },
+  ].filter(group => group.value === "workspace" || group.units.length > 0);
+  const currentScope = availableScopes.find(group => group.value === scope) ?? availableScopes[0];
   const selection = {
-    orgId: org || w?.orgId,
+    orgId: currentScope.value === "workspace" ? w?.orgId : org || (currentScope.units.length === 1 ? currentScope.units[0].id : undefined),
     categoryId: category || null,
     ...filters,
     positionId: filters.positionId || null,
     expiryFrom: filters.expiryFrom ? new Date(filters.expiryFrom).toISOString() : null,
     expiryTo: filters.expiryTo ? new Date(filters.expiryTo+"T23:59:59Z").toISOString() : null,
-    membershipIds: memberIds.trim() ? memberIds.trim().split(/[\s,;]+/) : null,
+    membershipIds: guids.length ? guids : null,
+    memberNumbers: numbers.length ? numbers : null,
     reissue: reuseIssued ? false : reissue,
     joinedFrom: from ? new Date(from).toISOString() : null,
     joinedTo: to ? new Date(to + "T23:59:59Z").toISOString() : null,
@@ -964,32 +1010,38 @@ function Bulk() {
   return (
     <>
       <Header
-        title="A thousand identities. One workflow."
-        description="Freeze an authorized selection, approve the job, and let bounded background processing handle the rest."
+        title="Bulk ID card downloads"
+        description="Select a region, club, or specific members to download their cards."
       />
       <div className="card-two">
         <Panel title="1 · Select your community">
           <label><input type="checkbox" checked={reuseIssued} onChange={e=>{setReuseIssued(e.target.checked);setTemplate("");setPreview(undefined);}} /> Export existing issued cards without reissuing</label>
           <div className="card-form">
-            <Field label="Organization and its subtree">
-              <select
-                value={org || w?.orgId}
-                onChange={(e) => {
-                  setOrg(e.target.value);
-                  setPreview(undefined);
-                }}
-              >
-                {options.data?.organizations.map((o: Row) => (
-                  <option value={o.id} key={o.id}>
-                    {o.name}
-                  </option>
-                ))}
+            <Field label="Select members">
+              <select value={currentScope.value} onChange={e => {
+                setScope(e.target.value);
+                setOrg("");
+                setPreview(undefined);
+              }}>
+                {availableScopes.map(group => <option key={group.value} value={group.value}>{group.label}</option>)}
               </select>
             </Field>
+            {currentScope.value !== "workspace" && (
+              <Field label={currentScope.value === "region" ? "Region" : "Club"}>
+                <select value={selection.orgId ?? ""} onChange={e => {
+                  setOrg(e.target.value);
+                  setPreview(undefined);
+                }}>
+                  <option value="">Select a {currentScope.value}</option>
+                  {currentScope.units.map(unit => <option key={unit.id} value={unit.id}>{unit.name}</option>)}
+                </select>
+              </Field>
+            )}
+            {currentScope.value === "region" && <small>The PDF includes eligible members from every accessible club in the selected region.</small>}
             {([['search','Name or member number'],['country','Country'],['expiryFrom','Card expiry from'],['expiryTo','Card expiry through']] as const).map(([key,label])=><Field key={key} label={label}><input type={key.startsWith('expiry')?'date':'text'} maxLength={100} value={filters[key]} onChange={e=>{setFilters({...filters,[key]:e.target.value});setPreview(undefined);}} /></Field>)}
             <Field label="Leadership position"><select value={filters.positionId} onChange={e=>{setFilters({...filters,positionId:e.target.value});setPreview(undefined);}}><option value="">All positions</option>{options.data?.positions.map((p:Row)=><option key={p.id} value={p.id}>{p.name}</option>)}</select></Field>
             {([['memberStatus','Membership status',['Active','Suspended','Inactive','Resigned','Terminated','Expired','Deceased']],['cardStatus','Card status',['None','Issued','Expired','Revoked','Pending']]] as const).map(([key,label,values])=><Field key={key} label={label}><select value={filters[key]} onChange={e=>{setFilters({...filters,[key]:e.target.value});setPreview(undefined);}}><option value="">All statuses</option>{values.map(v=><option key={v}>{v}</option>)}</select></Field>)}
-            <Field label="Specific membership IDs (optional)"><textarea value={memberIds} onChange={e=>{setMemberIds(e.target.value);setPreview(undefined);}} placeholder="Paste membership UUIDs separated by commas or lines" /></Field>
+            <Field label="Specific membership numbers (optional)"><textarea value={memberIds} onChange={e=>{setMemberIds(e.target.value);setPreview(undefined);}} placeholder="ICI-0001, ICI-0002" /></Field>
             <Field label="Membership category">
               <select
                 value={category}
@@ -1041,6 +1093,7 @@ function Bulk() {
               Explicitly replace existing valid cards
             </label>
             <button
+              disabled={!selection.orgId}
               onClick={async () => {
                 try {
                   setPreview(await a.run(base + "/bulk-preview", selection));
@@ -1049,6 +1102,25 @@ function Bulk() {
             >
               Preview eligibility
             </button>
+            <button type="button" className="card-primary" disabled={!selection.orgId || sharing} onClick={async () => {
+              setSharing(true);
+              setShareError(undefined);
+              try {
+                const job = await api<{ id: string }>(
+                  base + "/sharing-jobs?reuseIssued=" + reuseIssued,
+                  "POST",
+                  selection,
+                );
+                setSelected(job.id);
+                void q.refetch();
+              } catch (error) {
+                setShareError(error);
+              } finally {
+                setSharing(false);
+              }
+            }}>{sharing ? "Queuing PDF…" : currentScope.value === "region" ? "Generate region PDF" : "Generate PDF by club"}</button>
+            <small>Each club starts on a new page. Select a region to include its clubs. Missing standard cards are prepared only when existing-card export is off.</small>
+            <ErrorBox error={shareError}/>
             {preview && (
               <div className="card-eligibility">
                 {[
@@ -1174,9 +1246,9 @@ function Bulk() {
               {q.data?.map((j: Row) => (
                 <tr key={j.id}>
                   <td>{new Date(j.createdAt).toLocaleString()}</td>
-                  <td>{j.format}</td>
+                  <td>{j.format === "SharingPdf" ? "Sharing PDF" : j.format}</td>
                   <td>
-                    <Status>{j.status}</Status>
+                    <Status>{jobStatusLabel(j)}</Status>
                   </td>
                   <td>
                     <progress value={j.success + j.failed} max={j.total} />
@@ -1198,15 +1270,21 @@ function Bulk() {
     </>
   );
 }
+function jobStatusLabel(job: Row) {
+  if (job.format !== "SharingPdf" || job.status !== "Running") return job.status;
+  return job.success + job.failed < job.total ? "Preparing cards" : "Packaging PDF";
+}
+
 function JobDetails({ id, close }: any) {
   const q = useData(base + "/bulk-jobs/" + id),
     a = useAction();
   const j = q.data?.job;
+  const isSharingPdf = j?.format === "SharingPdf";
   return (
-    <Modal title="Generation progress" close={close}>
+    <Modal title={isSharingPdf ? "Sharing PDF progress" : "Generation progress"} close={close}>
       {j ? (
         <>
-          <Status>{j.status}</Status>
+          <Status>{jobStatusLabel(j)}</Status>
           <h3>
             {j.success} successful · {j.failed} failed · {j.total} selected
           </h3>
@@ -1244,7 +1322,7 @@ function JobDetails({ id, close }: any) {
                 className="card-primary"
                 href={"/api/v1/id-cards/bulk-jobs/" + id + "/download"}
               >
-                <Download size={16} /> Download private output
+                <Download size={16} /> {isSharingPdf ? "Download PDF" : "Download private output"}
               </a>
             )}
           </div>
@@ -1275,9 +1353,11 @@ function JobDetails({ id, close }: any) {
             </table>
           </div>
           <p className="card-muted">
-            First 100 items. The downloaded report includes every item.
+            First 100 items.{!isSharingPdf && " The downloaded report includes every item."}
           </p>
         </>
+      ) : q.error ? (
+        <ErrorBox error={q.error} />
       ) : (
         <Skeleton />
       )}
@@ -1607,6 +1687,19 @@ export function MyIdCard() {
     [request, setRequest] = useState<Row>(),
     [reason, setReason] = useState("");
   const current = q.data?.find((c:Row)=>['Issued','Legacy'].includes(c.state)&&!c.revokedAt&&c.canDownload&&(!c.expiryAt||new Date(c.expiryAt)>new Date()));
+  const { me } = useWorkspace();
+  const attempted = useRef<string | undefined>(undefined);
+  const [preparing, setPreparing] = useState(false);
+  const [prepareError, setPrepareError] = useState<unknown>();
+  useEffect(() => {
+    if (!me?.id || !q.isSuccess || current || attempted.current === me.id) return;
+    attempted.current = me.id;
+    setPreparing(true);
+    api("/my/id-card/prepare", "POST", {})
+      .then(() => q.refetch())
+      .catch(setPrepareError)
+      .finally(() => setPreparing(false));
+  }, [me?.id, q.isSuccess, current]);
   return (
     <div className="id-cards">
       <Header
@@ -1615,8 +1708,8 @@ export function MyIdCard() {
         action={current&&<a className="card-primary card-download-main" href="/api/v1/my/id-card/download-latest"><Download size={18}/>Download my card</a>}
       />
       <section className="card-member-welcome"><div><span>IMPACT INTERNATIONAL · MEMBER WALLET</span><h2>One community. A world of impact.</h2><p>Your photo, membership ID, club and secure verification in one beautifully crafted identity card.</p></div><ShieldCheck size={48}/></section>
-      <ErrorBox error={q.error} />
-      {q.isPending&&<Skeleton/>}
+      <ErrorBox error={q.error || prepareError} />
+      {(q.isPending || preparing) && <Skeleton/>}
       {q.data?.length ? (
         q.data.filter((c:Row)=>showHistory||(!c.revokedAt&&c.state!=='Replaced')).map((c: Row) => (
           <article className="card-my-id" key={c.id}>

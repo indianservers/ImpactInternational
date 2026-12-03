@@ -37,7 +37,7 @@ public static partial class IdCardEndpoints
                     organizations = await s
                         .A.Visible(w)
                         .OrderBy(o => o.Name)
-                        .Select(o => new { o.Id, o.Name })
+                        .Select(o => new { o.Id, o.Name, Level = s.Db.Levels.Where(l => l.Id == o.LevelId).Select(l => l.Name).FirstOrDefault() })
                         .Take(1000)
                         .ToListAsync(),
                     categories = await s
@@ -651,6 +651,21 @@ public static partial class IdCardEndpoints
                     .ToListAsync();
             }
         );
+        app.MapPost("/api/v1/my/id-card/prepare", async (IdCardService s) =>
+        {
+            var user = await s.A.User();
+            var now = DateTimeOffset.UtcNow;
+            var memberships = await s.Db.Memberships.Where(m => m.Person.UserId == user.Id
+                    && (s.A.BoundTenant == null || m.TenantId == s.A.BoundTenant)
+                    && m.Status == "Active" && (m.EndsAt == null || m.EndsAt > now))
+                .OrderBy(m => m.Id).ToListAsync();
+            await using var transaction = await s.Db.Database.BeginTransactionAsync();
+            foreach (var membership in memberships)
+                if ((await s.Policy(membership.TenantId)).AllowMemberDownload)
+                    await s.EnsureStandardCard(membership);
+            await transaction.CommitAsync();
+            return Results.NoContent();
+        }).RequireRateLimiting("idcards");
         app.MapGet(
             "/api/v1/my/id-card/download",
             async (Guid id, IdCardService s, string format = "pdf") =>
@@ -996,12 +1011,8 @@ public static partial class IdCardEndpoints
             Check(c.RevokedAt == null && (c.ExpiryAt == null || c.ExpiryAt > DateTimeOffset.UtcNow), "Card is no longer current.", 409);
             Check(format is "pdf" or "front" or "back", "Choose PDF, front image or back image.");
             m = await s.Db.Memberships.Include(x => x.Person).Include(x => x.Club).Include(x => x.Category).SingleAsync(x => x.Id == m.Id);
-            var snapshot = await s.Snapshot(m, c);
-            snapshot.Values["card.qr_code"] = snapshot.Values["card.qr_code"].Replace("/verify/id/", "/verify?token=");
-            snapshot.Values["card.serial_number"] = string.IsNullOrEmpty(c.Serial) ? m.Number : c.Serial;
-            snapshot.Values["card.expiry_date"] = (c.ExpiryAt ?? m.EndsAt)?.ToString("yyyy-MM-dd") ?? "";
-            snapshot.Values["card.expiry_month_year"] = (c.ExpiryAt ?? m.EndsAt)?.ToString("MMMM yyyy", System.Globalization.CultureInfo.InvariantCulture) ?? "";
-            var published = new IdCardPublished(IdCardDesign.Default(), new Dictionary<string, string>());
+            var snapshot = await s.StandardCardSnapshot(m, c);
+            var published = await s.StandardDesign(c.TenantId);
             byte[] bytes;
             if (format == "pdf") { using var output = new MemoryStream(); s.Renderer.Pdf(output, published, snapshot); bytes = output.ToArray(); }
             else bytes = s.Renderer.Png(published, snapshot, back: format == "back");

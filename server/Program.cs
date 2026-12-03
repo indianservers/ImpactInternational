@@ -287,6 +287,7 @@ api.MapPost(
         async (Login r, Db db, IPasswordHasher<User> h, HttpContext c, Access access) =>
         {
             var identifier = (r.Email ?? "").Trim();
+            Check(!FirebaseGoogleVerifier.Enabled(app.Configuration), "Sign in with Google.", 403);
             var memberOtpEnabled = app.Configuration.GetValue("Authentication:MemberOtpEnabled", true);
             var memberNumber = memberOtpEnabled ? null : MemberOtp.NormalizeMemberNumber(identifier);
             var u = memberNumber == null

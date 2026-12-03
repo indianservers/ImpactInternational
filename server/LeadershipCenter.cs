@@ -67,14 +67,42 @@ public static class LeadershipCenter
         var due=current.Where(p=>p.EndsAt<now.AddDays(90)).OrderBy(p=>p.EndsAt).ToList();var futureByOffice=all.Where(n=>n.StartsAt>now&&new[]{"Proposed","Pending approval","Approved","Scheduled"}.Contains(n.Status)).ToLookup(n=>(n.OrgId,n.PositionId));var allSuccession=due.Select(p=>new{p.Id,p.OrgId,p.PersonId,p.PositionId,p.EndsAt,candidates=futureByOffice[(p.OrgId,p.PositionId)].Where(n=>n.StartsAt>=p.EndsAt).OrderBy(n=>n.StartsAt).Select(n=>new{n.Id,n.PersonId,n.StartsAt,n.EndsAt,n.Status}).ToList()}).ToList();
         object? committees=null;if(s.Grants.Contains("committees.view"))committees=await db.Committees.Where(c=>c.TenantId==s.Workspace.TenantId&&s.Ids.Contains(c.OrgId)).GroupBy(c=>c.Status).Select(g=>new{status=g.Key,count=g.Count()}).ToListAsync();
         object? committeeParticipation=null;if(s.Grants.Contains("committees.view"))committeeParticipation=await (from m in db.CommitteeMemberships join c in db.Committees on m.CommitteeId equals c.Id where m.TenantId==s.Workspace.TenantId&&c.TenantId==s.Workspace.TenantId&&s.Ids.Contains(c.OrgId)&&c.Status=="Active"&&c.StartsAt<=now&&c.EndsAt>now&&db.CommitteeRoles.Any(r=>r.Id==m.RoleId&&r.Active)&&m.Status=="Active"&&m.StartsAt<=now&&m.EndsAt>now group m by c.Status into g select new{status=g.Key,people=g.Select(m=>m.PersonId).Distinct().Count(),assignments=g.Count()}).ToListAsync();
-        var totals=new{officeBearers=all.Select(p=>p.PersonId).Distinct().Count(),activeLeaders=current.Select(p=>p.PersonId).Distinct().Count(),activeAppointments=current.Count,vacancies=vacant.Count,required,coverage=required==0?(double?)null:Math.Round(100d*(required-vacant.Count)/required,1),expiring30=due.Count(p=>p.EndsAt<now.AddDays(30)),expiring60=due.Count(p=>p.EndsAt<now.AddDays(60)),expiring90=due.Count,pending=all.Count(p=>new[]{"Proposed","Pending approval"}.Contains(p.Status)),scheduled=all.Count(p=>new[]{"Approved","Scheduled"}.Contains(p.Status)&&p.StartsAt>now),appointmentsInPeriod=all.Count(p=>p.CreatedAt>=start&&p.CreatedAt<end),previousAppointments=all.Count(p=>p.CreatedAt>=prior&&p.CreatedAt<start),withoutSuccessor=allSuccession.Count(p=>p.candidates.Count==0)};
+        var assigned = termId == null
+            ? await CurrentLeadership.AssignedRoles(db, s.Workspace.TenantId, s.Ids).ToListAsync()
+            : [];
+        if (positionId != null)
+        {
+            var position = positions.Single(p => p.Id == positionId);
+            var unitIds = s.Units.Where(o => o.LevelId == position.LevelId).Select(o => o.Id).ToHashSet();
+            assigned = assigned.Where(r => r.RoleId == position.GrantRoleId && unitIds.Contains(r.OrgId)).ToList();
+        }
+        var visibleAssignments = status is null or "" or "Current" or "Active"
+            ? assigned.Where(r => string.IsNullOrWhiteSpace(search)
+                || r.Name.Contains(search, StringComparison.OrdinalIgnoreCase)
+                || r.Title.Contains(search, StringComparison.OrdinalIgnoreCase)
+                || r.Organization.Contains(search, StringComparison.OrdinalIgnoreCase))
+                .OrderBy(r => r.Organization).ThenBy(r => r.Title).ThenBy(r => r.Name).ToList()
+            : [];
+        var totals=new{officeBearers=all.Select(p=>p.PersonId).Union(assigned.Select(r=>r.PersonId??r.UserId)).Count(),activeLeaders=current.Select(p=>p.PersonId).Union(assigned.Select(r=>r.PersonId??r.UserId)).Count(),activeAppointments=current.Count,vacancies=vacant.Count,required,coverage=required==0?(double?)null:Math.Round(100d*(required-vacant.Count)/required,1),expiring30=due.Count(p=>p.EndsAt<now.AddDays(30)),expiring60=due.Count(p=>p.EndsAt<now.AddDays(60)),expiring90=due.Count,pending=all.Count(p=>new[]{"Proposed","Pending approval"}.Contains(p.Status)),scheduled=all.Count(p=>new[]{"Approved","Scheduled"}.Contains(p.Status)&&p.StartsAt>now),appointmentsInPeriod=all.Count(p=>p.CreatedAt>=start&&p.CreatedAt<end),previousAppointments=all.Count(p=>p.CreatedAt>=prior&&p.CreatedAt<start),withoutSuccessor=allSuccession.Count(p=>p.candidates.Count==0)};
         var trend=all.SelectMany(p=>new[]{new{at=p.StartsAt,kind="Appointments"},new{at=p.EndsAt,kind="Term ends"}}).Where(x=>x.at>=start&&x.at<end).GroupBy(x=>new{month=x.at.ToString("yyyy-MM"),x.kind}).Select(g=>new{g.Key.month,g.Key.kind,count=g.Count()}).OrderBy(x=>x.month).ToList();
         var distribution=s.Units.GroupBy(o=>levels[o.LevelId]).Select(g=>new{level=g.Key,units=g.Count(),appointments=current.Count(p=>g.Any(o=>o.Id==p.OrgId)),people=current.Where(p=>g.Any(o=>o.Id==p.OrgId)).Select(p=>p.PersonId).Distinct().Count(),required=g.Where(o=>o.Status=="Active").Sum(o=>positions.Count(p=>p.Active&&p.Mandatory&&p.LevelId==o.LevelId&&(positionId==null||p.Id==positionId))),filled=g.Where(o=>o.Status=="Active").Sum(o=>positions.Count(p=>p.Active&&p.Mandatory&&p.LevelId==o.LevelId&&(positionId==null||p.Id==positionId)&&current.Any(c=>c.OrgId==o.Id&&c.PositionId==p.Id)))}).ToList();
         var root=s.Units.FirstOrDefault(o=>o.Id==orgId)??s.Units.FirstOrDefault(o=>o.ParentId==null||!s.Ids.Contains(o.ParentId.Value));var teams=root==null?[]:await Rows(baseQuery.Where(p=>p.OrgId==root.Id&&GovernanceService.Current(db).Any(c=>c.Id==p.Id)).OrderBy(p=>p.StartsAt),db,s).Take(40).ToListAsync();
         var teamOrgIds=root==null?Array.Empty<Guid>():s.Units.Where(o=>o.Id==root.Id||o.ParentId==root.Id).Take(40).Select(o=>o.Id).ToArray();var branchTeam=await Rows(baseQuery.Where(p=>teamOrgIds.Contains(p.OrgId)&&GovernanceService.Current(db).Any(c=>c.Id==p.Id)).OrderBy(p=>p.OrgId),db,s).Take(120).ToListAsync();
         var upcoming=await Rows(baseQuery.Where(p=>GovernanceService.Current(db).Any(c=>c.Id==p.Id)&&p.EndsAt<now.AddDays(90)).OrderBy(p=>p.EndsAt),db,s).Take(100).ToListAsync();
-        return Results.Ok(new{summary=totals,total,page,size=20,items=await Rows(filtered.OrderByDescending(p=>p.StartsAt).ThenBy(p=>p.Id).Skip((page-1)*20).Take(20),db,s).ToListAsync(),vacancies=new{total=vacancyRows.Count,items=vacancyRows.Skip((page-1)*20).Take(20)},succession=allSuccession.Take(100),upcoming,teams,branchTeam,trend,distribution,recent,committees,committeeParticipation,positions,rootId=root?.Id,units=s.Units.Select(o=>new{o.Id,o.ParentId,o.LevelId,o.Name,o.Code,o.Country,o.State,o.Status,level=levels[o.LevelId],children=s.Units.Count(c=>c.ParentId==o.Id),current=current.Count(p=>p.OrgId==o.Id)}),capabilities=new{manage=s.Grants.Contains("leadership.manage"),remind=s.Grants.Contains("leadership.manage")&&s.Grants.Contains("communications.send"),contacts=s.Grants.Contains("members.contacts.view"),members=s.Grants.Contains("members.view"),committees=s.Grants.Contains("committees.view"),export=s.Grants.Contains("members.export")||s.Grants.Contains("governance.reports"),configure=s.Grants.Contains("governance.configure")},meta=new{from=start,to=end,asOf=now,elapsedMs=watch.ElapsedMilliseconds,definition="Current coverage uses configured active mandatory offices and effective appointments, including organization and membership eligibility. Counts are scoped. Appointment comparisons count creation dates; charts show recorded term starts and ends, not completed transitions. Vacancy age is unknown without a recorded prior term end. Approved future appointments and unapproved proposals remain distinct."}});
+        return Results.Ok(new{summary=totals,roleAssignments=new{total=visibleAssignments.Count,items=visibleAssignments.Skip((page-1)*20).Take(20)},total,page,size=20,items=await Rows(filtered.OrderByDescending(p=>p.StartsAt).ThenBy(p=>p.Id).Skip((page-1)*20).Take(20),db,s).ToListAsync(),vacancies=new{total=vacancyRows.Count,items=vacancyRows.Skip((page-1)*20).Take(20)},succession=allSuccession.Take(100),upcoming,teams,branchTeam,trend,distribution,recent,committees,committeeParticipation,positions,rootId=root?.Id,units=s.Units.Select(o=>new{o.Id,o.ParentId,o.LevelId,o.Name,o.Code,o.Country,o.State,o.Status,level=levels[o.LevelId],children=s.Units.Count(c=>c.ParentId==o.Id),current=current.Count(p=>p.OrgId==o.Id)+assigned.Count(r=>r.OrgId==o.Id)}),capabilities=new{manage=s.Grants.Contains("leadership.manage"),remind=s.Grants.Contains("leadership.manage")&&s.Grants.Contains("communications.send"),contacts=s.Grants.Contains("members.contacts.view"),members=s.Grants.Contains("members.view"),committees=s.Grants.Contains("committees.view"),export=s.Grants.Contains("members.export")||s.Grants.Contains("governance.reports"),configure=s.Grants.Contains("governance.configure")},meta=new{from=start,to=end,asOf=now,elapsedMs=watch.ElapsedMilliseconds,definition="Current coverage uses configured active mandatory offices and effective appointments, including organization and membership eligibility. Counts are scoped. Appointment comparisons count creation dates; charts show recorded term starts and ends, not completed transitions. Vacancy age is unknown without a recorded prior term end. Approved future appointments and unapproved proposals remain distinct."}});
     }
+    internal static async Task<object> BenevolentFundCounts(IQueryable<Membership> memberships)
+    {
+        var choices = await memberships.GroupBy(m => m.BenevolentFund)
+            .Select(g => new { value = g.Key, count = g.Count() }).ToListAsync();
+        return new
+        {
+            yes = choices.FirstOrDefault(x => x.value == true)?.count ?? 0,
+            no = choices.FirstOrDefault(x => x.value == false)?.count ?? 0,
+            unrecorded = choices.FirstOrDefault(x => x.value == null)?.count ?? 0,
+        };
+    }
+
     static async Task<IResult> DirectoryStatistics(Access a, Guid? orgId = null, int? financialYear = null)
     {
         var s = await Scoped(a, orgId);
@@ -95,8 +123,7 @@ public static class LeadershipCenter
             var now = DateTimeOffset.UtcNow;
             var active = db.Memberships.Where(m => m.TenantId == tenant && s.Ids.Contains(m.ClubId) && m.Status == "Active" && (m.EndsAt == null || m.EndsAt > now));
             members = await active.Select(m => m.PersonId).Distinct().CountAsync();
-            var choices = await active.GroupBy(m => m.BenevolentFund).Select(g => new { value = g.Key, count = g.Count() }).ToListAsync();
-            fund = new { yes = choices.FirstOrDefault(x => x.value == true)?.count ?? 0, no = choices.FirstOrDefault(x => x.value == false)?.count ?? 0, unrecorded = choices.FirstOrDefault(x => x.value == null)?.count ?? 0 };
+            fund = await BenevolentFundCounts(active);
         }
         return Results.Ok(new { currentYear, financialYear = financialYear ?? currentYear, units = groups, members, fund, activities = categories.Sum(x => x.count), categories });
     }

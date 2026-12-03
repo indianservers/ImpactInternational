@@ -30,8 +30,16 @@ public static class NetworkingEndpoints
     }
     public static IQueryable<Membership> Active(Db db, Guid tenant) => db.Memberships.Where(m => m.TenantId == tenant
         && m.Status == "Active" && (m.EndsAt == null || m.EndsAt > DateTimeOffset.UtcNow));
-    static IQueryable<Person> Visible(Db db, Guid tenant) => db.Persons.Where(p => p.Privacy.DirectoryVisible
-        && p.Privacy.ProfessionalVisible && Active(db, tenant).Any(m => m.PersonId == p.Id));
+    static IQueryable<Person> Visible(Db db, Assignment workspace)
+    {
+        var isClubMember = db.Roles.Any(r => r.Id == workspace.RoleId && r.Name == "Club Member")
+            && !db.Users.Any(u => u.Id == workspace.UserId && u.PlatformAdmin);
+        var memberships = Active(db, workspace.TenantId);
+        if (isClubMember)
+            memberships = memberships.Where(m => m.ClubId == workspace.OrgId);
+        return db.Persons.Where(p => p.Privacy.DirectoryVisible && p.Privacy.ProfessionalVisible
+            && memberships.Any(m => m.PersonId == p.Id));
+    }
     static string[] Tags(string[] values) { Check(values != null && values.Length <= 30, "Use at most 30 tags per field."); var result = values.Select(v => Regex.Replace(v?.Trim() ?? "", @"\s+", " ")).Where(v => v != "").Distinct(StringComparer.OrdinalIgnoreCase).ToArray(); Check(result.All(v => v.Length <= 100), "Tags are limited to 100 characters."); return result; }
     static string Location(Person p) => p.Addresses.OrderByDescending(a => a.Type == "Office").ThenByDescending(a => a.IsPrimary).Select(a => a.City).FirstOrDefault() ?? "";
     static object MyProfile(Person? p, bool eligible) => new { eligible, personId = p?.Id, company = p?.Company ?? "", designation = p?.Designation ?? "",
@@ -82,7 +90,7 @@ public static class NetworkingEndpoints
             await tx.CommitAsync(); return Results.Ok(new { p.Version, privacyVersion = p.Privacy.Version });
         });
         api.MapGet("/networking/options", async (Access a) => {
-            var w = await a.Workspace(View); var q = Visible(a.Db, w.TenantId);
+            var w = await a.Workspace(View); var q = Visible(a.Db, w);
             var tags = await a.Db.PersonTags.Where(t => q.Any(p => p.Id == t.PersonId)).Select(t => new { t.Kind, t.Value }).Distinct().ToListAsync();
             return new { skills = tags.Where(t => t.Kind == "Skill").Select(t => t.Value).Concat(SuggestedSkills).Distinct(StringComparer.OrdinalIgnoreCase).Order().Take(300),
                 interests = tags.Where(t => t.Kind == "Interest").Select(t => t.Value).Concat(SuggestedInterests).Distinct(StringComparer.OrdinalIgnoreCase).Order().Take(300),
@@ -98,7 +106,7 @@ public static class NetworkingEndpoints
             var own = await s.People.SingleOrDefaultAsync(p => p.UserId == w.UserId);
             var ownSkills = own?.Tags.Where(t => t.Kind == "Skill").Select(t => t.Value.ToLower()).ToArray() ?? [];
             var ownInterests = own?.Tags.Where(t => t.Kind == "Interest").Select(t => t.Value.ToLower()).ToArray() ?? [];
-            var q = Visible(s.Db, w.TenantId).Where(p => p.UserId != w.UserId);
+            var q = Visible(s.Db, w).Where(p => p.UserId != w.UserId);
             if (search.Trim() != "") { var term = search.Trim().ToLower(); q = q.Where(p => p.DisplayName.ToLower().Contains(term) || p.Company.ToLower().Contains(term) || p.Profession.ToLower().Contains(term) || p.BusinessCategory.ToLower().Contains(term) || p.BusinessSubcategory.ToLower().Contains(term) || p.BusinessDescription.ToLower().Contains(term) || p.Networking.ToLower().Contains(term) || p.Tags.Any(t => new[] { "Skill", "Interest", "Expertise", "Business" }.Contains(t.Kind) && t.Value.ToLower().Contains(term))); }
             if (category != "") q = q.Where(p => p.BusinessCategory.ToLower() == category.ToLower());
             if (subcategory != "") q = q.Where(p => p.BusinessSubcategory.ToLower() == subcategory.ToLower());
@@ -118,7 +126,7 @@ public static class NetworkingEndpoints
             return new { total = await q.CountAsync(), page, pageSize = 24, items = await ordered.Skip((page - 1) * 24).Take(24).ToListAsync() };
         });
         api.MapGet("/networking/people/{id:guid}", async (Guid id, MembershipService s) => {
-            var w = await s.Access.Workspace(View); Check(await Visible(s.Db, w.TenantId).AnyAsync(p => p.Id == id), "Networking profile is unavailable.", 404);
+            var w = await s.Access.Workspace(View); Check(await Visible(s.Db, w).AnyAsync(p => p.Id == id), "Networking profile is unavailable.", 404);
             var showContacts = await IciPolicy.Role(s.Access, w) != "Club Member";
             var p = await s.People.SingleAsync(p => p.Id == id); var clubs = await Active(s.Db, w.TenantId).Where(m => m.PersonId == id).Select(m => new { m.Club.Name }).Distinct().ToListAsync();
             return new { p.Id, name = p.DisplayName, p.Company, p.Designation, p.Industry, p.Profession, p.BusinessCategory, p.BusinessSubcategory, p.BusinessDescription,
@@ -132,7 +140,7 @@ public static class NetworkingEndpoints
         });
         api.MapGet("/networking/people/{id:guid}/photo", async (Guid id, Access a) => {
             var w = await a.Workspace(View);
-            var photo = await Visible(a.Db, w.TenantId).Where(p => p.Id == id && p.Privacy.PhotoVisible && p.Photo != null)
+            var photo = await Visible(a.Db, w).Where(p => p.Id == id && p.Privacy.PhotoVisible && p.Photo != null)
                 .Select(p => new { p.Photo, p.PhotoType }).SingleOrDefaultAsync();
             Check(photo != null, "Photograph is unavailable.", 404);
             return Results.File(photo.Photo!, photo.PhotoType is "image/png" or "image/jpeg" or "image/webp" ? photo.PhotoType : "application/octet-stream");
@@ -140,8 +148,8 @@ public static class NetworkingEndpoints
         api.MapPost("/networking/people/{id:guid}/connect", async (Guid id, NetworkingRequestInput input, MembershipService s, NotificationService n) => {
             var w = await Workspace(s.Access); Check(input.Message?.Trim().Length is >= 5 and <= 1000, "Write an introduction of 5–1,000 characters.");
             await using var tx = await s.Access.Mutation(w);
-            Check(await Visible(s.Db, w.TenantId).AnyAsync(p => p.UserId == w.UserId), "Publish your networking profile before sending introductions.", 403);
-            var target = await Visible(s.Db, w.TenantId).Where(p => p.Id == id && p.UserId != null && p.UserId != w.UserId && p.Privacy.AllowContactRequests).SingleOrDefaultAsync();
+            Check(await Visible(s.Db, w).AnyAsync(p => p.UserId == w.UserId), "Publish your networking profile before sending introductions.", 403);
+            var target = await Visible(s.Db, w).Where(p => p.Id == id && p.UserId != null && p.UserId != w.UserId && p.Privacy.AllowContactRequests).SingleOrDefaultAsync();
             Check(target != null, "This member is not available for introductions.", 404);
             Check(!await s.Db.MemberContactRequests.AnyAsync(r => r.TenantId == w.TenantId && new[] { "Pending", "Accepted" }.Contains(r.Status)
                 && (r.RequesterId == w.UserId && s.Db.Memberships.Any(m => m.Id == r.MembershipId && m.PersonId == id)
@@ -164,7 +172,7 @@ public static class NetworkingEndpoints
                 var recipient = await a.Db.Memberships.Where(m => m.Id == r.MembershipId).Select(m => new { m.PersonId, m.Person.UserId }).SingleAsync();
                 var incoming = r.RequesterId != w.UserId;
                 var personId = incoming ? await a.Db.Persons.Where(p => p.UserId == r.RequesterId).Select(p => (Guid?)p.Id).SingleOrDefaultAsync() : recipient.PersonId;
-                var profile = await Visible(a.Db, w.TenantId).Where(p => p.Id == personId).Select(p => new { p.Id, name = p.DisplayName, p.Company, p.WorkLocation }).SingleOrDefaultAsync();
+                var profile = await Visible(a.Db, w).Where(p => p.Id == personId).Select(p => new { p.Id, name = p.DisplayName, p.Company, p.WorkLocation }).SingleOrDefaultAsync();
                 items.Add(new { r.Id, r.Message, r.Status, r.At, incoming, profile, canRespond = incoming && r.Status == "Pending" && await Active(a.Db, w.TenantId).AnyAsync(m => m.Id == r.MembershipId && m.Person.UserId == w.UserId) });
             }
             return new { total = await q.CountAsync(), page, pageSize = 30, items };

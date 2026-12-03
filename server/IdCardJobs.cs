@@ -1,5 +1,7 @@
 using System.IO.Compression;
 using Microsoft.EntityFrameworkCore;
+using PdfSharp.Pdf;
+using PdfSharp.Pdf.IO;
 using static Clubs.Access;
 using static Clubs.GovernanceService;
 
@@ -9,22 +11,24 @@ public static partial class IdCardEndpoints
 {
     public static IQueryable<Membership> Selection(IdCardService s, Assignment w, IdCardSelection i)
     {
-        var scoped = new Assignment
-        {
-            TenantId = w.TenantId,
-            OrgId = i.OrgId,
-            RoleId = w.RoleId,
-            UserId = w.UserId,
-        };
+        var selectedBranch = s.A.Tree(w.TenantId, i.OrgId).Select(o => o.Id);
+        var authorized = s.A.VisibleIds(w);
         var q = s.Db.Memberships.Where(m =>
             m.TenantId == w.TenantId
-            && s.A.VisibleIds(scoped).Contains(m.ClubId)
+            && selectedBranch.Contains(m.ClubId) && authorized.Contains(m.ClubId)
             && (i.CategoryId == null || m.CategoryId == i.CategoryId)
             && (i.JoinedFrom == null || m.JoinedAt >= i.JoinedFrom)
             && (i.JoinedTo == null || m.JoinedAt <= i.JoinedTo)
         );
-        if (i.MembershipIds is { Length: > 0 })
-            q = q.Where(m => i.MembershipIds.Contains(m.Id));
+        if (i.MembershipIds != null || i.MemberNumbers != null)
+        {
+            var ids = i.MembershipIds ?? [];
+            var enteredNumbers = i.MemberNumbers ?? [];
+            Check(ids.Length + enteredNumbers.Length <= 10000 && enteredNumbers.All(n => n != null && n.Length <= 50),
+                "Enter up to 10,000 membership numbers.");
+            var numbers = enteredNumbers.Select(n => n.Trim().ToUpperInvariant()).Distinct().ToArray();
+            q = q.Where(m => ids.Contains(m.Id) || numbers.Contains(m.Number.ToUpper()));
+        }
         if (i.Search != "")
             q = q.Where(m =>
                 EF.Functions.ILike(m.Person.DisplayName, IntelligenceSearch.Pattern(i.Search), "\\")
@@ -124,6 +128,128 @@ public static partial class IdCardEndpoints
 
     static void MapJobs(RouteGroupBuilder api)
     {
+        api.MapPost("/sharing-jobs", async (IdCardSelection selection, IdCardService s, bool reuseIssued = false) =>
+        {
+            var w = await s.Workspace("cards.bulk");
+            await s.Governance.Scope(w, selection.OrgId);
+            var canPrepare = (await s.A.Grants(w)).Contains("cards.issue");
+            reuseIssued |= !canPrepare;
+            Check(selection.Search.Length <= 100, "Search too long.");
+            var now = DateTimeOffset.UtcNow;
+            await using var tx = await s.A.Mutation(w);
+            Check(!await s.Db.IdCardJobs.AnyAsync(j => j.TenantId == w.TenantId && j.CreatorId == w.UserId
+                && j.Format == "SharingPdf" && (j.Status == "Queued" || j.Status == "Running")),
+                "A bulk PDF is already being generated. Open its progress in Recent jobs.", 409);
+            var template = (await s.Policy(w.TenantId)).DefaultTemplateVersionId;
+            Check(template.HasValue, "Set a published default ID card template in ID Cards Settings before generating a bulk PDF.", 409);
+            var memberships = await Selection(s, w, selection)
+                .Where(m => m.Status == "Active" && (m.EndsAt == null || m.EndsAt > now))
+                .OrderBy(m => m.Club.Name).ThenBy(m => m.ClubId).ThenBy(m => m.Number).ThenBy(m => m.Id)
+                .Select(m => new { m.Id, m.Number }).Take(1001).ToListAsync();
+            Check(memberships.Count is > 0 and <= 1000, "Select 1–1,000 active members for a PDF.");
+            var ids = memberships.Select(m => m.Id).ToHashSet();
+            var numbers = memberships.Select(m => m.Number).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            Check((selection.MembershipIds ?? []).All(ids.Contains)
+                && (selection.MemberNumbers ?? []).All(n => numbers.Contains(n.Trim())),
+                "One or more selected memberships were unavailable. Check the numbers, region or club, and filters.", 409);
+            var job = new IdCardJob
+            {
+                TenantId = w.TenantId, OrgId = selection.OrgId, CreatorId = w.UserId,
+                TemplateVersionId = template!.Value, Format = "SharingPdf",
+                Status = "Queued", ReuseIssued = reuseIssued, Total = memberships.Count,
+            };
+            s.Db.IdCardJobs.Add(job);
+            s.Db.IdCardJobItems.AddRange(memberships.Select((m, ordinal) => new IdCardJobItem
+            {
+                TenantId = w.TenantId, JobId = job.Id, MembershipId = m.Id, Ordinal = ordinal,
+            }));
+            s.Audit(w.TenantId, job.OrgId, w.UserId, "bulk.share-queue", job.Id, job.Total.ToString());
+            await s.Db.SaveChangesAsync();
+            await tx.CommitAsync();
+            return Results.Accepted(value: job);
+        });
+        api.MapPost("/sharing-pdf", async (IdCardSelection selection, IdCardService s, bool individual = false, bool reuseIssued = false) =>
+        {
+            var w = await s.Workspace("cards.bulk");
+            await s.Governance.Scope(w, selection.OrgId);
+            Check(selection.Search.Length <= 100, "Search too long.");
+            var prepare = !reuseIssued && (await s.A.Grants(w)).Contains("cards.issue");
+            var now = DateTimeOffset.UtcNow;
+            var memberships = await Selection(s, w, selection)
+                .Where(m => m.Status == "Active" && (m.EndsAt == null || m.EndsAt > now))
+                .Include(m => m.Person).Include(m => m.Club).Include(m => m.Category)
+                .OrderBy(m => m.Club.Name).ThenBy(m => m.ClubId).ThenBy(m => m.Number).ThenBy(m => m.Id)
+                .Take(1001).ToListAsync();
+            Check(memberships.Count is > 0 and <= 1000, "Select 1–1,000 active members for a PDF.");
+            Check(!individual || memberships.Count == 1, "Select a single membership number for an individual card.");
+            var matchedIds = memberships.Select(m => m.Id).ToHashSet();
+            var matchedNumbers = memberships.Select(m => m.Number).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            Check((selection.MembershipIds ?? []).All(matchedIds.Contains)
+                && (selection.MemberNumbers ?? []).All(n => matchedNumbers.Contains(n.Trim())),
+                "One or more selected memberships were unavailable. Check the numbers, region or club, and filters.", 409);
+            var selectedIds = matchedIds.ToList();
+            await using var transaction = prepare ? await s.A.Mutation(w) : null;
+            if (prepare)
+            {
+                var withHistory = (await s.Db.DigitalCards.Where(c => c.TenantId == w.TenantId
+                    && selectedIds.Contains(c.MembershipId)).Select(c => c.MembershipId)
+                    .Distinct().ToListAsync()).ToHashSet();
+                foreach (var member in memberships.Where(m => !withHistory.Contains(m.Id)).OrderBy(m => m.Id))
+                    await s.EnsureStandardCard(member);
+            }
+            var current = await s.Db.DigitalCards.AsNoTracking()
+                .Where(c => c.TenantId == w.TenantId && selectedIds.Contains(c.MembershipId)
+                    && c.RevokedAt == null && (c.ExpiryAt == null || c.ExpiryAt > now)
+                    && (c.State == "Legacy" && c.TemplateVersionId == null
+                        || c.State == "Issued" && c.TemplateVersionId != null && c.Files != "{}"))
+                .ToDictionaryAsync(c => c.MembershipId);
+            Check(current.Count == memberships.Count,
+                "Some selected members have no current downloadable card. Review expired or revoked cards, or narrow the selection.", 409);
+            foreach (var card in current.Values.Where(card => card.State == "Issued"))
+            {
+                var file = Unpack<IdCardFiles>(card.Files).Pdf;
+                Check(file != "" && File.Exists(s.Storage.PathFor(file)), "An issued PDF is missing. Contact your administrator.", 409);
+            }
+            if (transaction != null) await transaction.CommitAsync();
+            using var pdf = new PdfDocument();
+            var standard = await s.StandardDesign(w.TenantId);
+            foreach (var club in memberships.GroupBy(m => m.ClubId))
+            {
+                var startingPage = pdf.PageCount;
+                var standardCards = new List<IdCardSnapshot>();
+                foreach (var member in club)
+                {
+                    var card = current[member.Id];
+                    if (card.State == "Legacy")
+                        standardCards.Add(await s.StandardCardSnapshot(member, card));
+                    else
+                    {
+                        var file = Unpack<IdCardFiles>(card.Files).Pdf;
+                        Check(file != "" && File.Exists(s.Storage.PathFor(file)), "An issued PDF is missing. Contact your administrator.", 409);
+                        using var source = PdfReader.Open(s.Storage.PathFor(file), PdfDocumentOpenMode.Import);
+                        foreach (var page in source.Pages) pdf.AddPage(page);
+                    }
+                }
+                if (standardCards.Count > 0)
+                {
+                    using var pages = new MemoryStream();
+                    if (individual)
+                        s.Renderer.Pdf(pages, standard, standardCards.Single());
+                    else
+                        s.Renderer.Print(pages, standard, standardCards,
+                            new IdCardPrintLayout(Sides: standard.Design.DoubleSided ? "Duplex" : "Front", CropMarks: false));
+                    pages.Position = 0;
+                    using var source = PdfReader.Open(pages, PdfDocumentOpenMode.Import);
+                    foreach (var page in source.Pages) pdf.AddPage(page);
+                }
+                pdf.Outlines.Add(club.First().Club.Name, pdf.Pages[startingPage]);
+            }
+            using var output = new MemoryStream();
+            pdf.Save(output, false);
+            s.Audit(w.TenantId, selection.OrgId, w.UserId, "bulk.share-pdf", selection.OrgId, memberships.Count.ToString());
+            await s.Db.SaveChangesAsync();
+            return Results.File(output.ToArray(), "application/pdf", "membership-cards.pdf");
+        });
         api.MapPost(
             "/bulk-preview",
             async (IdCardSelection i, IdCardService s) =>
@@ -393,7 +519,7 @@ public static partial class IdCardEndpoints
                             || m.Status != "Active"
                             || m.EndsAt <= DateTimeOffset.UtcNow
                             || c.RevokedAt != null
-                            || c.State != "Issued"
+                            || (c.State != "Issued" && !(j.Format == "SharingPdf" && c.State == "Legacy"))
                             || c.ExpiryAt <= DateTimeOffset.UtcNow
                         )
                     select i.Id
@@ -403,12 +529,13 @@ public static partial class IdCardEndpoints
                     "Output contains cards no longer current or within scope; create a fresh authorized job.",
                     409
                 );
+                Check(File.Exists(s.Storage.PathFor(j.OutputKey)), "Download file is unavailable. Generate a fresh PDF.", 409);
                 s.Audit(w.TenantId, j.OrgId, w.UserId, "bulk.download", id, j.Success.ToString());
                 await s.Db.SaveChangesAsync();
                 return Results.File(
                     s.Storage.PathFor(j.OutputKey),
-                    j.Format is "Pdf" or "Print" ? "application/pdf" : "application/zip",
-                    "id-cards-" + j.Id + (j.Format is "Pdf" or "Print" ? ".pdf" : ".zip"),
+                    j.Format is "Pdf" or "Print" or "SharingPdf" ? "application/pdf" : "application/zip",
+                    "id-cards-" + j.Id + (j.Format is "Pdf" or "Print" or "SharingPdf" ? ".pdf" : ".zip"),
                     enableRangeProcessing: true
                 );
             }
@@ -459,7 +586,7 @@ public static partial class IdCardEndpoints
             {
                 var w = await s.Workspace("cards.design");
                 await s.Governance.Scope(w, i.OrgId);
-                var d = IdCardDesign.Default();
+                var d = (await s.StandardDesign(w.TenantId)).Design;
                 return new
                 {
                     front = IdCardDesign.Positions(d, i.Layout, false),

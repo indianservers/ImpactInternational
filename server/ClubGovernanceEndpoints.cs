@@ -283,7 +283,7 @@ public static class ClubGovernanceEndpoints
             async (GovernanceService s) =>
             {
                 var w = await s.A.Workspace("governance.reports");
-                var ids = (await s.Organizations(w)).Select(x => x.Id);
+                var ids = (await s.Organizations(w)).Select(x => x.Id).ToArray();
                 var clubs = s.Db.Orgs.Where(x =>
                     x.TenantId == w.TenantId
                     && ids.Contains(x.Id)
@@ -323,6 +323,7 @@ public static class ClubGovernanceEndpoints
                         Expiring = g.Count(x => x.EndsAt <= now.AddDays(30)),
                     })
                     .SingleOrDefaultAsync();
+                var assignedOfficers = CurrentLeadership.AssignedRoles(s.Db, w.TenantId, ids);
                 return new
                 {
                     scope = await s
@@ -344,7 +345,7 @@ public static class ClubGovernanceEndpoints
                         && ids.Contains(x.ClubId)
                         && MembershipStatistics.PendingApplicationStates.Contains(x.Status)
                     ),
-                    currentOfficers = officerStats?.Total ?? 0,
+                    currentOfficers = (officerStats?.Total ?? 0) + await assignedOfficers.CountAsync(),
                     expiringOfficers = officerStats?.Expiring ?? 0,
                     scheduledSuccessors = await s.Db.OfficerAppointments.CountAsync(x =>
                         x.TenantId == w.TenantId
@@ -397,7 +398,7 @@ public static class ClubGovernanceEndpoints
                                 .Select(m => m.PersonId)
                                 .Distinct()
                                 .Count(),
-                            Officers = current.Count(a => a.OrgId == x.Id),
+                            Officers = current.Count(a => a.OrgId == x.Id) + assignedOfficers.Count(a => a.OrgId == x.Id),
                         })
                         .ToListAsync(),
                 };
