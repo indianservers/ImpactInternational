@@ -10,7 +10,7 @@ public sealed class TrainingRegistrationsAndIssue : Migration
     protected override void Up(MigrationBuilder migrationBuilder)
     {
         migrationBuilder.Sql("""
-            INSERT INTO "Permissions" ("Id") VALUES ('communications.member-announcements') ON CONFLICT DO NOTHING
+            INSERT INTO "Permissions" ("Id") VALUES ('communications.member-announcements') ON CONFLICT DO NOTHING;
             """);
         migrationBuilder.AddColumn<byte[]>("IssuedPdf", "MemberCertifications", type: "bytea", nullable: true);
         migrationBuilder.CreateTable("TrainingRegistrations", table => new
