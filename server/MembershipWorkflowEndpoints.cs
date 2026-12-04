@@ -417,6 +417,10 @@ public static class MembershipWorkflowEndpoints
                                 .Db.Orgs.Where(o => o.Id == x.ClubId)
                                 .Select(o => o.Name)
                                 .First(),
+                            Region = (from club in s.Db.Orgs
+                                      join region in s.Db.Orgs on club.ParentId equals (Guid?)region.Id
+                                      where club.Id == x.ClubId && region.TenantId == x.TenantId
+                                      select region.Name).FirstOrDefault(),
                             Category = s
                                 .Db.MembershipCategories.Where(c => c.Id == x.CategoryId)
                                 .Select(c => c.Name)
@@ -455,6 +459,29 @@ public static class MembershipWorkflowEndpoints
                 );
                 var p = await s.People.SingleAsync(x => x.Id == app.PersonId);
                 var grants = w == null ? [] : await s.Access.Grants(w);
+                var requested = await (from club in s.Db.Orgs
+                                       where club.Id == app.ClubId && club.TenantId == app.TenantId
+                                       select new
+                                       {
+                                           Club = club.Name,
+                                           Region = s.Db.Orgs.Where(o => o.Id == club.ParentId && o.TenantId == app.TenantId).Select(o => o.Name).FirstOrDefault(),
+                                           Category = s.Db.MembershipCategories.Where(c => c.Id == app.CategoryId).Select(c => c.Name).FirstOrDefault(),
+                                       }).SingleAsync();
+                var visibleMemberships = w == null ? s.Db.Memberships : s.Scoped(w);
+                var now = DateTimeOffset.UtcNow;
+                var currentMemberships = await (from membership in visibleMemberships
+                                                join club in s.Db.Orgs on membership.ClubId equals club.Id
+                                                where membership.TenantId == app.TenantId && membership.PersonId == app.PersonId
+                                                    && membership.Status == "Active" && membership.JoinedAt <= now
+                                                    && (membership.EndsAt == null || membership.EndsAt > now)
+                                                orderby membership.JoinedAt descending, membership.Id
+                                                select new
+                                                {
+                                                    membership.Number,
+                                                    membership.JoinedAt,
+                                                    Club = club.Name,
+                                                    Region = s.Db.Orgs.Where(o => o.Id == club.ParentId && o.TenantId == app.TenantId).Select(o => o.Name).FirstOrDefault(),
+                                                }).ToListAsync();
                 var stage = await s
                     .Db.MembershipApprovalStages.Include(x => x.Roles)
                     .SingleOrDefaultAsync(x =>
@@ -463,6 +490,8 @@ public static class MembershipWorkflowEndpoints
                 return new
                 {
                     application = app,
+                    requested,
+                    currentMemberships,
                     person = await s.Profile(
                         p,
                         own || grants.Contains("members.personal.view"),

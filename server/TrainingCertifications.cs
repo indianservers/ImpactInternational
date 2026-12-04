@@ -164,8 +164,7 @@ public static class TrainingCertifications
     }
     static async Task<TrainingProgram> Program(Guid? id, TrainingProgramInput input, Access a)
     {
-        var w = await a.Workspace("organization.view");
-        Check((await a.User()).PlatformAdmin, "Only Platform Admin can manage certification programs.", 403);
+        var w = await PortalParticipants.Reviewer(a, issue: true);
         Check(input.Name is { Length: >= 2 and <= 160 } && input.Description is { Length: <= 4000 }, "Enter a valid program name and description.");
         var row = id == null ? new TrainingProgram { TenantId = w.TenantId } : await a.Db.TrainingPrograms.SingleOrDefaultAsync(p => p.Id == id && p.TenantId == w.TenantId);
         Check(row != null, "Program not found.", 404); Check(id == null || row!.Version == input.Version, "Program changed. Reload and retry.", 409);

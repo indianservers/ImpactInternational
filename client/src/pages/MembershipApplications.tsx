@@ -151,6 +151,7 @@ export default function MembershipApplications({
                     </td>
                     <td>
                       {a.club}
+                      {review && a.region && <small>{a.region}</small>}
                       <small>{a.category}</small>
                     </td>
                     <td>
@@ -298,15 +299,59 @@ function StartApplication({ onDone }: any) {
     </form>
   );
 }
+function ReviewApplicant({ person, requested, currentMemberships, submittedAt }: any) {
+  const contacts = (person.contacts ?? []).filter((contact: any) => ["Phone", "Mobile", "Email"].includes(contact.kind));
+  const address = person.addresses?.find((entry: any) => entry.isPrimary) ?? person.addresses?.[0];
+  const professional = person.professional;
+  const profile = [
+    ["Legal name", person.legalName !== person.name ? person.legalName : null],
+    ["Location", [address?.city, address?.state, address?.country].filter(Boolean).join(", ")],
+    ["Profession", professional?.profession],
+    ["Company", professional?.company],
+    ["Designation", professional?.designation],
+    ["Qualification", person.qualification],
+    ["Additional information", person.additionalInformation],
+  ].filter(([, value]) => value);
+  return <div className="application-review-context">
+    <section className="stage-card">
+      <h3>Requested membership</h3>
+      <dl>
+        <div><dt>Club</dt><dd>{requested?.club || "Not available"}</dd></div>
+        <div><dt>Region</dt><dd>{requested?.region || "Not recorded"}</dd></div>
+        <div><dt>Category</dt><dd>{requested?.category || "Not recorded"}</dd></div>
+        <div><dt>Submitted</dt><dd>{submittedAt ? new Date(submittedAt).toLocaleString() : "Not submitted"}</dd></div>
+      </dl>
+    </section>
+    <section className="stage-card">
+      <h3>Current memberships</h3>
+      {currentMemberships?.length ? <ul>{currentMemberships.map((membership: any) => <li key={membership.number}>
+        <strong>{membership.club}</strong><br />
+        {membership.region || "Region not recorded"} · {membership.number}
+      </li>)}</ul> : <p>No active memberships visible in your scope.</p>}
+    </section>
+    <section className="stage-card">
+      <h3>Applicant contact and profile</h3>
+      <dl>
+        {contacts.map((contact: any, index: number) => <div key={index}>
+          <dt>{contact.kind}{contact.label ? ` (${contact.label})` : ""}</dt>
+          <dd>{contact.value}</dd>
+        </div>)}
+        {profile.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+      </dl>
+      {!contacts.length && <p>No phone or email available to your role.</p>}
+    </section>
+  </div>;
+}
 function ApplicationDetail({ id, review, onMessage }: any) {
   const qc = useQueryClient();
+  const { w } = useWorkspace();
   const [statement, setStatement] = useState<string | null>(null),
     [decision, setDecision] = useState("Approve"),
     [comment, setComment] = useState(""),
     [error, setError] = useState<unknown>(),
     [busy, setBusy] = useState(false);
   const q = useQuery({
-    queryKey: ["application-detail", id],
+    queryKey: ["application-detail", id, w?.id],
     queryFn: () => api("/membership/applications/" + id),
   });
   async function mutate(path: string, body: any) {
@@ -347,6 +392,8 @@ function ApplicationDetail({ id, review, onMessage }: any) {
         <MemberStatus status={a.status} />
       </div>
       <ErrorBox error={error} />
+      {review && <ReviewApplicant person={p} requested={q.data.requested}
+        currentMemberships={q.data.currentMemberships} submittedAt={a.submittedAt} />}
       <div className="context-row">
         <span>Revision</span>
         <b>{a.revision}</b>
@@ -379,7 +426,7 @@ function ApplicationDetail({ id, review, onMessage }: any) {
           )}
         </section>
       )}
-      <h3 className="spaced">Application statement</h3>
+      <h3 className="spaced">{review ? "Reason for applying" : "Application statement"}</h3>
       {!review && editable ? (
         <textarea
           aria-label="Application statement"

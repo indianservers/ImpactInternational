@@ -15,6 +15,11 @@ import { api, apiForm } from "../api";
 import { PageHeader, Skeleton, ErrorBox, useWorkspace } from "../App";
 import MemberDuesImport, { ImportTemplates, ImportAudit } from "./MemberDuesImport";
 import { MemberStatus, ClubCategoryFields } from "../MemberComponents";
+const memberImportFields = ["name","email","phone","city","country","clubCode","categoryCode","joinedAt","profession","industry","benevolentFund"];
+const autoMatchColumn = (header: string) => memberImportFields.find(
+  field => field.toLowerCase() === header.toLowerCase().replace(/[\s_-]+/g, ""),
+);
+
 export default function MemberImports() {
   const qc = useQueryClient();
   const [mode, setMode] = useState<"members"|"dues">("members");
@@ -47,7 +52,7 @@ export default function MemberImports() {
     if (d?.status === "Uploaded") {
       const saved = JSON.parse(d.mapping || '{}');
       setMapping(Object.keys(saved).length ? saved : Object.fromEntries(JSON.parse(d.headers).map((h:string) => [
-        ["name","email","phone","city","country","clubCode","categoryCode","joinedAt","profession","industry"].find(k=>k.toLowerCase()===h.toLowerCase().replaceAll(" ","")),h
+        autoMatchColumn(h),h
       ]).filter(([k]:[string|undefined,string])=>!!k)));
     }
   }, [d?.id, d?.status]);
@@ -123,7 +128,7 @@ export default function MemberImports() {
                   setMapping(
                     Object.fromEntries(
                       r.headers.map((h: string) => [
-                        ["name","email","phone","city","country","clubCode","categoryCode","joinedAt","profession","industry"].find(k => k.toLowerCase() === h.toLowerCase().replaceAll(" ", "")),
+                        autoMatchColumn(h),
                         h,
                       ]).filter(([key]: [string | undefined, string]) => !!key),
                     ),
@@ -260,7 +265,7 @@ export default function MemberImports() {
                       <h3>Map your columns</h3>
                       <p>
                         Name is required. Unmapped club/category fields use the
-                        authorized defaults chosen during upload.
+                        authorized defaults chosen during upload. Benevolent Fund is optional. Use Yes, No, or leave it blank.
                       </p>
                       <div className="advanced-filters">
                         {[
@@ -274,6 +279,7 @@ export default function MemberImports() {
                           ["joinedAt", "Joining date"],
                           ["profession", "Profession"],
                           ["industry", "Industry"],
+                          ["benevolentFund", "Benevolent Fund"],
                         ].map(([key, label]) => (
                           <label key={key}>
                             {label}
@@ -440,6 +446,7 @@ export default function MemberImports() {
                             <th>Row</th>
                             <th>Person</th>
                             <th>Contact</th>
+                            <th>Benevolent Fund</th>
                             <th>Status</th>
                             <th>Review / validation</th>
                           </tr>
@@ -452,6 +459,7 @@ export default function MemberImports() {
                                 <td>{r.rowNumber}</td>
                                 <td>{v.name || "Redacted after retention"}</td>
                                 <td>{v.email || v.phone || "—"}</td>
+                                <td>{v.benevolentFund || "—"}</td>
                                 <td>
                                   <MemberStatus status={r.status} />
                                 </td>

@@ -265,6 +265,13 @@ public class MembershipWorker(IServiceScopeFactory scopes, ILogger<MembershipWor
             try
             {
                 s.Validate(MembershipImport.Person(v));
+                if (v.ContainsKey("benevolentFund"))
+                    v["benevolentFund"] = MembershipImport.BenevolentFund(v) switch
+                    {
+                        true => "Yes",
+                        false => "No",
+                        null => "",
+                    };
                 var clubCode = v.GetValueOrDefault("clubCode", "").ToUpperInvariant();
                 var club =
                     clubCode == ""
@@ -540,6 +547,7 @@ public class MembershipWorker(IServiceScopeFactory scopes, ILogger<MembershipWor
                     ? null
                     : joined.AddMonths(category.ValidityMonths.Value)),
                 ImportRowId = row.Id,
+                BenevolentFund = MembershipImport.BenevolentFund(v),
             };
             if (m.EndsAt < DateTimeOffset.UtcNow)
                 m.Status = "Expired";

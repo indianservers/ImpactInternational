@@ -9,6 +9,7 @@ import DashboardBanner from "./DashboardBanner";
 
 const count = (n:number) => n.toLocaleString();
 const icons = [Building2,Network,Users,Users,Crown,Gavel,UserPlus,Layers,ShieldCheck,Activity,Heart];
+type FundContext = { fund: { yes: number; no: number } | null };
 function Line({ data, field, label }: {data:any[],field:string,label:string}) {
   const max=Math.max(1,...data.map(d=>d[field]));
   const points=data.map((d,i)=>`${12+i*276/Math.max(1,data.length-1)},${95-d[field]/max*80}`).join(" ");
@@ -28,15 +29,28 @@ export default function PlatformAdminDashboard() {
  const [showMetrics, setShowMetrics] = useState(false);
  const params=new URLSearchParams({view:"platform",range,...(range==="custom"&&from&&to?{from,to}:{})});
  const q=useQuery<any>({queryKey:["platform-intelligence",w?.id,params.toString()],queryFn:()=>api("/dashboard?"+params),enabled:!!w,placeholderData:(previous:any)=>previous});
+ const fundQuery = useQuery<FundContext>({
+  queryKey: ["ici", w?.id, "/context"],
+  queryFn: () => api("/ici/context"),
+  enabled: !!w,
+ });
  if(q.isPending)return <Skeleton/>;
  if(q.error)return <div><ErrorBox error={q.error}/><button className="secondary" onClick={()=>{if(range==="6m")void q.refetch();setRange("6m");setFrom("");setTo("");}}>Reset dashboard filters</button></div>;
  const d=q.data;if(!d)return null;
+ const fund = fundQuery.data?.fund;
  const h=d.health,total=d.clubStatus.reduce((s:number,x:any)=>s+x.count,0),active=d.clubStatus.find((x:any)=>x.name==="Active")?.count||0;
  const quick=[['Certified people','Train the Trainer and independent participants','/app/certified-people',Users],['Organization management','Structure, regions and clubs','/app/organizations',Network],['Leadership & appointments','Office bearers, appointments and succession','/app/leadership',Users],['Committee workspaces','Collaborate and track committee outcomes','/app/committees',Layers],['Governance approval center','Review and track governance actions','/app/governance',ShieldCheck],['Policies & officer positions','Policies and office role definitions','/app/governance-settings',FileText],['Platform configuration','Organization preferences and settings','/app/settings',Settings],['Roles & permissions','Manage delegated access and responsibilities','/app/administration',Crown],['Audit logs','Trace administrative activity','/app/audit',FileText]] as const;
  return <div className="platform-dashboard">
   <DashboardBanner title="Impact International" role="Platform Administration" description="A unified view of leadership, governance and clubs — connecting people, decisions and service." />
   <div className="pi-toolbar"><span><i/> Authorized organization: <b>{d.scope.name}</b></span><div><label className="sr-only" htmlFor="pi-period">Dashboard period</label><select id="pi-period" value={range} onChange={e=>setRange(e.target.value)}>{[['7d','Last 7 days'],['30d','Last 30 days'],['90d','Last 90 days'],['6m','Last 6 months'],['12m','Last 12 months'],['custom','Custom dates']].map(([v,l])=><option key={v} value={v}>{l}</option>)}</select>{range==="custom"&&<form className="pi-date-form" onSubmit={e=>{e.preventDefault();const dates=new FormData(e.currentTarget);setFrom(String(dates.get("from")));setTo(String(dates.get("to")));}}><input aria-label="From date" name="from" type="date" defaultValue={from} required/><input aria-label="To date" name="to" type="date" defaultValue={to} required/><button className="secondary" type="submit">Apply dates</button></form>}<a className="pi-export" href={"/api/v1/dashboard?"+params+"&format=csv"}><Download size={14}/> Export</a></div></div>
-  <section id="platform-metrics" className="pi-kpis" data-expanded={showMetrics} aria-label="Platform metrics">{d.metrics.map((m:any,i:number)=>{const Icon=icons[i];return <Link key={m.id} to={m.href} className="pi-kpi" title={`${m.comparison}: ${m.periodValue} vs ${m.previous}. Current value ${m.value}.`}><span className="pi-icon"><Icon size={23}/></span><div><h2>{m.label}</h2><strong>{count(m.value)}{m.percent?"%":""}</strong><small className={m.delta>0?"pi-positive":m.delta<0?"pi-negative":""}>{m.delta>0?"↗":m.delta<0?"↘":"—"} {m.delta===0?"No change":`${m.delta>0?"+":""}${count(m.delta)}${m.percent?" pp":""}`} {m.deltaPercent===null?"· no prior baseline":m.delta!==0?`(${m.deltaPercent>0?"+":""}${m.deltaPercent}%)`:""}</small><span className="pi-comparison">{m.comparison}</span></div></Link>})}</section>
+  {fund && <section className="pi-panel pi-fund-summary" aria-label="Benevolent Fund">
+    <header><Heart aria-hidden="true"/><div><h2>Benevolent Fund</h2><p>Responses from active memberships</p></div></header>
+    <dl>
+      <div><dt>Yes</dt><dd>{count(fund.yes)}</dd></div>
+      <div><dt>No</dt><dd>{count(fund.no)}</dd></div>
+    </dl>
+  </section>}
+  <section id="platform-metrics" className="pi-kpis" data-expanded={showMetrics} aria-label="Platform metrics">{d.metrics.map((m:any,i:number)=>{if(fund && m.id==="benevolent-fund")return null;const Icon=icons[i] ?? Activity;return <Link key={m.id} to={m.href} className="pi-kpi" title={`${m.comparison}: ${m.periodValue} vs ${m.previous}. Current value ${m.value}.`}><span className="pi-icon"><Icon size={23}/></span><div><h2>{m.label}</h2><strong>{count(m.value)}{m.percent?"%":""}</strong><small className={m.delta>0?"pi-positive":m.delta<0?"pi-negative":""}>{m.delta>0?"↗":m.delta<0?"↘":"—"} {m.delta===0?"No change":`${m.delta>0?"+":""}${count(m.delta)}${m.percent?" pp":""}`} {m.deltaPercent===null?"· no prior baseline":m.delta!==0?`(${m.deltaPercent>0?"+":""}${m.deltaPercent}%)`:""}</small><span className="pi-comparison">{m.comparison}</span></div></Link>})}</section>
   {d.metrics.length > 4 && <button type="button" className="secondary pi-metrics-toggle" aria-expanded={showMetrics}
     aria-controls="platform-metrics" onClick={() => setShowMetrics(value => !value)}>
     {showMetrics ? "Show fewer metrics" : "Show more metrics"}

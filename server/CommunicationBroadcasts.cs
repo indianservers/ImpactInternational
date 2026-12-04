@@ -744,7 +744,7 @@ public static partial class CommunicationEndpoints
     {
         var w = await s.A.Workspace("communications.manage");
         await s.Scope(w, r.OrgId);
-        CommunicationService.Content(r.Body, r.Subject);
+        CommunicationService.Content(r.Body, r.Subject, allowMembershipDraftVariables: r.Channel == "WhatsApp" && !r.Active);
         Check(
             r.Name.Length is > 1 and <= 120
                 && CommunicationService.Channels.Contains(r.Channel)

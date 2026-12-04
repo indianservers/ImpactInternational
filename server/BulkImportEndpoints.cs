@@ -39,7 +39,7 @@ public static class BulkImportEndpoints
             Check((kind is "members" or "dues") && (format is "csv" or "xlsx"), "Choose members or dues and CSV or Excel.");
             var fields = kind == "members" ? MembershipImport.Fields : DuesFields;
             string[][] rows = !sample ? [] : kind == "members"
-                ? [["Sample Member (replace this row)", "sample.member@example.test", "", "Hyderabad", "India", "", "", "2026-11-14", "Business", "Services"]]
+                ? [["Sample Member (replace this row)", "sample.member@example.test", "", "Hyderabad", "India", "", "", "2026-11-14", "Business", "Services", "Yes"]]
                 : [["LEGACY-DUES-2026-001", "REPLACE-WITH-MEMBER-NUMBER", "1200.00", "2026-11-14", "2026-12-14", "ClubDues", "Annual membership dues", "2026-01-01", "2026-12-31", "Replace sample values before upload"]];
             if (format == "csv") return Csv(fields, rows, $"impact-{kind}-{(sample ? "sample" : "template")}.csv");
             using var book = new XLWorkbook();
@@ -57,6 +57,7 @@ public static class BulkImportEndpoints
                 "name is required. Map columns after uploading. Empty clubCode/categoryCode use your chosen defaults.",
                 "Dates use YYYY-MM-DD. Keep phone numbers as text. Do not enter formulas.",
                 "Existing matches and shared contacts require review. Skip duplicates or choose an existing person.",
+                "Benevolent Fund is optional. Enter Yes or No, or leave the cell blank if unrecorded.",
                 "Imports create memberships only. Import dues afterwards using the generated membership numbers."
             } : new[] {
                 "Use the first sheet for data. Replace the sample membership number and key before upload.",

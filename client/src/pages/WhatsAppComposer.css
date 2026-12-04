@@ -440,3 +440,132 @@
 }
 
 .wa-compose.wa-compose .wa-actions button.wa-send:disabled { color: var(--wa-muted); }
+
+/* Compose campaign layout */
+.wa-compose.wa-compose {
+  --wa-bg: #f2f3f8;
+  --wa-soft: #edf0f6;
+  --wa-border: #d6dbe5;
+  --wa-ink: #10172c;
+  --wa-muted: #424b60;
+  --wa-accent-soft: #d8f7e9;
+  --wa-shadow: 0 4px 12px #14254413;
+  padding: clamp(12px, 1.5vw, 24px);
+  gap: 16px;
+  font-size: 14px;
+}
+[data-theme="dark"] .wa-compose.wa-compose,
+.wa-compose.wa-compose[data-theme="dark"] {
+  --wa-bg: #151a2c;
+  --wa-soft: #282e45;
+  --wa-border: #434c66;
+  --wa-ink: #f7f6ff;
+  --wa-muted: #d1cee4;
+  --wa-accent-soft: #193c36;
+}
+.wa-compose .wa-header {
+  display: block;
+  background: transparent;
+  padding: 0 0 0 14px;
+  border: 0;
+  border-left: 5px solid #cda14d;
+  border-radius: 4px;
+}
+.wa-compose .wa-header h1 { font-size: clamp(25px, 2.4vw, 34px); font-weight: 750; }
+.wa-compose .wa-header p { font-size: 16px; }
+.wa-compose .wa-top-fields { gap: 16px; }
+.wa-compose.wa-compose :is(input:not([type="checkbox"], [type="radio"]), select, textarea) {
+  min-height: 38px;
+  padding: 7px 12px;
+  border-radius: 8px;
+}
+.wa-compose .wa-stats {
+  grid-template-columns: 1.23fr repeat(6, 1fr);
+  gap: 0;
+  align-items: center;
+  padding: 12px;
+  background: var(--wa-surface);
+  border: 1px solid var(--wa-border);
+  border-radius: 14px;
+  box-shadow: var(--wa-shadow);
+}
+.wa-compose.wa-compose .wa-stats > * {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 0 8px;
+  background: transparent !important;
+}
+.wa-compose.wa-compose .wa-stats > strong {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 18px;
+}
+.wa-compose.wa-compose .wa-stats > button {
+  gap: 3px;
+  border-inline-start: 1px solid #cda14d8c;
+  color: var(--wa-ink);
+}
+.wa-compose .wa-stats > button b { font-size: 24px; line-height: 1; }
+.wa-compose .wa-stats > button span { font-size: 13px; font-weight: 500; }
+.wa-compose .wa-columns {
+  grid-template-columns: minmax(0, 1.14fr) minmax(0, 1.05fr) minmax(0, .91fr);
+  align-items: stretch;
+  gap: 14px;
+}
+.wa-compose .wa-columns > .wa-panel { padding: 16px; gap: 14px; border-radius: 16px; }
+.wa-compose .wa-panel h2 { display: flex; align-items: center; gap: 10px; font-size: 19px; margin-bottom: 6px; }
+.wa-compose .wa-panel h2 svg { width: 26px; height: 26px; flex: none; }
+.wa-compose .wa-tabs { gap: 4px; padding: 4px; }
+.wa-compose .wa-tabs button { min-height: 35px; padding-inline: 16px; }
+.wa-compose .wa-search:has(input) { position: relative; display: block; }
+.wa-compose .wa-search svg { position: absolute; left: 12px; top: 11px; pointer-events: none; }
+.wa-compose.wa-compose .wa-search input { padding-left: 38px; }
+.wa-compose .wa-select-all { display: flex; align-items: center; gap: 10px; }
+.wa-compose .wa-audience > .wa-list { gap: 0; padding: 0 5px 0 0; max-block-size: 370px; }
+.wa-compose .wa-unit { border: 0; border-top: 1px solid var(--wa-border); border-radius: 0; }
+.wa-compose .wa-unit-head { background: transparent; padding: 7px; justify-content: space-between; flex-wrap: nowrap; }
+.wa-compose .wa-unit-head > label { gap: 14px; flex-wrap: nowrap; }
+.wa-compose .wa-unit-copy { display: grid; min-width: 0; }
+.wa-compose .wa-unit-copy small { font-size: 12px; }
+.wa-compose.wa-compose .wa-unit-head button { border-color: #649785; color: var(--wa-accent); flex: none; min-height: 29px; font-size: 12px; }
+.wa-compose .wa-unit-head button[aria-expanded="true"] svg { transform: rotate(90deg); }
+.wa-compose.wa-compose .wa-template-warning {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 10px;
+  color: var(--wa-warning);
+  background: color-mix(in srgb, var(--wa-surface) 89%, #f6bd50);
+  border: 1px solid #ce922a60;
+  border-radius: 10px;
+}
+.wa-compose .wa-template-warning a { margin-inline-start: auto; font-weight: 700; color: inherit; text-decoration: underline; }
+.wa-compose .wa-panel textarea { min-height: 160px; }
+.wa-compose .wa-preview-device {
+  max-width: none;
+  min-height: clamp(380px, 57vh, 555px);
+  background-image:
+    radial-gradient(circle at 11px 11px, transparent 4px, #35876817 5px, transparent 6px),
+    radial-gradient(circle at 25px 24px, transparent 7px, #35876812 8px, transparent 9px);
+  background-size: 38px 34px;
+}
+.wa-compose .wa-chat-head { padding: 12px 15px; gap: 12px; background: #055341; }
+.wa-compose .wa-chat-head svg { width: 28px; height: 28px; flex: none; }
+.wa-compose .wa-chat-head strong { font-size: 15px; }
+.wa-compose .wa-chat-head small { font-size: 12px; }
+.wa-compose .wa-bubble { width: auto; max-width: none; margin: 20px 18px 0; padding: 11px 14px; border-radius: 13px; border: 1px solid #528a752b; }
+@container wa-composer (max-width: 1020px) {
+  .wa-compose .wa-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); row-gap: 12px; }
+  .wa-compose .wa-stats > strong { grid-column: 1 / -1; }
+}
+@container wa-composer (max-width: 900px) {
+  .wa-compose .wa-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .wa-compose .wa-preview-device { min-height: 300px; }
+}
+@container wa-composer (max-width: 620px) {
+  .wa-compose .wa-columns { grid-template-columns: minmax(0, 1fr); }
+  .wa-compose .wa-unit-head button { padding-inline: 5px; }
+}

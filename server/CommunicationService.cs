@@ -71,7 +71,7 @@ public class CommunicationService(
         "officer_name",
     ];
 
-    public static void Content(string body, string subject = "")
+    public static void Content(string body, string subject = "", bool allowMembershipDraftVariables = false)
     {
         Check(
             body.Length is > 0 and <= 12000 && subject.Length <= 200,
@@ -82,10 +82,12 @@ public class CommunicationService(
             "Use plain text. HTML and scripts are not accepted."
         );
         foreach (Match m in Regex.Matches(body + subject, @"\{\{(.*?)\}\}"))
-            Check(
-                Variables.Contains(m.Groups[1].Value),
-                "Unknown template variable: " + m.Groups[1].Value
-            );
+        {
+            var variable = m.Groups[1].Value;
+            Check(Variables.Contains(variable)
+                || allowMembershipDraftVariables && variable is ("region_name" or "membership_status"),
+                "Unknown template variable: " + variable);
+        }
     }
 
     public void Revision(

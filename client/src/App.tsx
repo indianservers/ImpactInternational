@@ -132,7 +132,7 @@ const Operations = lazy(() => import("./pages/Operations"));
 const VerifyCertificate = lazy(() =>
   import("./pages/Operations").then((m) => ({ default: m.VerifyCertificate })),
 );
-const primaryNavigation = new Set(["home", "people", "networking", "leadership", "activities", "cards", "announcements", "communications"]);
+const primaryNavigation = new Set(["home", "people", "networking", "leadership", "activities", "cards", "announcements", "communications", "certifications", "certification-management"]);
 const DelegatedPositions = lazy(() => import("./pages/DelegatedPositions"));
 const IciWorkspace = lazy(() => import("./pages/IciWorkspace"));
 const CertifiedPeople = lazy(() => import("./pages/CertifiedPeople"));
@@ -309,11 +309,16 @@ function Shell() {
   const showLeadershipFinance = !w?.permissions.includes("ici.view") || w.permissions.some(permission =>
     ["finance.view", "finance.manage", "finance.reconcile", "finance.configure", "finance.post", "finance.approve", "finance.dues.reports"].includes(permission)
   );
+  const canManageCertifications = !!w && (!!me.data?.platformAdmin || w.role === "National President");
+  const canReviewCertifications = canManageCertifications || !!w && ["National Secretary", "National Treasurer"].includes(w.role);
   const visibleSections = navigationSections.map((section) => ({
     ...section,
-    tabs: section.tabs.filter((tab) => (tab.to !== "/app/certified-people" || !!w && (me.data?.platformAdmin || ["National President", "National Secretary", "National Treasurer"].includes(w.role))) &&
+    label: section.id === "certification-management" && !canManageCertifications ? "Certification register" : section.label,
+    tabs: section.tabs.filter((tab) => (tab.to !== "/app/certified-people" || canReviewCertifications) &&
+      (tab.to !== "/app/certifications" || canManageCertifications) &&
       (tab.to !== "/app/finance" || showLeadershipFinance) &&
-      canOpenTab(tab, w?.permissions || [], experience.data?.disabledFeatures || [])),
+      canOpenTab(tab, w?.permissions || [], experience.data?.disabledFeatures || []))
+      .map(tab => tab.to === "/app/certified-people" && !canManageCertifications ? {...tab, label: "Certification register"} : tab),
   })).filter((section) => section.tabs.length > 0);
   const activeSection = visibleSections.find((section) =>
     section.tabs.some((tab) => matchesTab(location.pathname, tab.to)),

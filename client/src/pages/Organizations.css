@@ -5,3 +5,11 @@
 
 .oc-detail.is-docked{position:fixed;right:20px;top:85px;bottom:20px;width:410px;max-width:calc(100vw - 30px);z-index:35;overflow:auto;box-shadow:-15px 15px 70px #24133f30;border-color:#d9c5ee;animation:oc-slide .22s ease-out}.oc-detail.is-docked>header{align-items:flex-start;flex-wrap:wrap}.oc-detail.is-docked h2{font-size:21px}.oc-detail.is-docked .oc-child-grid{grid-template-columns:1fr}.oc-detail.is-docked .oc-table{max-height:60vh}.oc-detail.is-docked .oc-controls{position:sticky;top:-22px;background:#fff;padding:10px 0;z-index:1}.oc-viz{animation:oc-enter .24s ease-out}@keyframes oc-slide{from{transform:translateX(35px);opacity:.5}to{transform:translateX(0);opacity:1}}@keyframes oc-enter{from{opacity:.3;transform:scale(.98)}to{opacity:1;transform:scale(1)}}@media(max-width:700px){.oc-detail.is-docked{top:70px;right:10px;bottom:70px;width:calc(100vw - 20px)}}@media(prefers-reduced-motion:reduce){.oc-detail,.oc-viz,.oc-viz *{animation:none!important;transition:none!important}}
 .oc-center .oc-viz{overflow:hidden}.oc-controls{position:relative;z-index:2}.oc-viz .oc-zoom-layer{transform-box:view-box}
+
+.oc-structure-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 16px;
+}
+.oc-center .oc-structure-actions .button { gap: 6px; }

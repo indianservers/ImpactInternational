@@ -1,4 +1,4 @@
-import { LayoutDashboard, Network, Users, ShieldCheck, ClipboardCheck, CalendarDays, Settings, CreditCard, Wallet, Briefcase, Mail, ChartNoAxesCombined, UserRound } from "lucide-react";
+import { Award, LayoutDashboard, Network, Users, ShieldCheck, ClipboardCheck, CalendarDays, Settings, CreditCard, Wallet, Briefcase, Mail, ChartNoAxesCombined, UserRound } from "lucide-react";
 
 type Tab = { label: string; to: string; permissions?: string[] };
 export const financeMenu = [
@@ -56,10 +56,14 @@ const featureSections = [
   { id: "cards", label: "ID cards", icon: CreditCard, tabs: [tab("Member ID cards", "/id-cards", "cards.issue", "cards.design", "cards.bulk"), tab("Bulk downloads", "/id-cards/bulk", "cards.bulk"), tab("My digital ID", "/my-id")] },
   { id: "intelligence", label: "Intelligence", icon: ChartNoAxesCombined, tabs: [tab("Intelligence", "/intelligence", "intelligence.assistant")] },
   { id: "administration", label: "Administration", icon: Settings, tabs: [
-    tab("Roles & access", "/administration", "roles.view"), tab("Audit trail", "/audit", "audit.view"), tab("Impact settings", "/settings", "settings.view"), tab("Certification programs", "/certifications", "settings.manage"), tab("Certification register", "/certified-people"),
+    tab("Roles & access", "/administration", "roles.view"), tab("Audit trail", "/audit", "audit.view"), tab("Impact settings", "/settings", "settings.view"),
+  ] },
+  { id: "certifications", label: "Certifications", icon: Award, tabs: [tab("Certifications", "/my-certifications")] },
+  { id: "certification-management", label: "Manage Certifications", icon: ClipboardCheck, tabs: [
+    tab("Manage Certifications", "/certified-people"), tab("Certification programs", "/certifications"),
   ] },
   { id: "community", label: "My Impact community", icon: UserRound, tabs: [
-    tab("Role workspace", "/ici", "ici.view"), tab("My membership", "/my-membership"), tab("My club members", "/my-club-members"), tab("Member documents", "/member-documents"), tab("Certifications", "/my-certifications"), tab("Join a club", "/apply"), tab("Profile & security", "/profile"),
+    tab("Role workspace", "/ici", "ici.view"), tab("My membership", "/my-membership"), tab("My club members", "/my-club-members"), tab("Member documents", "/member-documents"), tab("Join a club", "/apply"), tab("Profile & security", "/profile"),
   ] },
 ];
 
@@ -72,6 +76,8 @@ const areaDefinitions = [
   { id: "organization", label: "Organization", icon: Network, groups: [["Structure & clubs", "organizations"], ["Decisions & records", "governance"]] },
   { id: "activities", label: "Activities", icon: CalendarDays, groups: [["Events", "events"], ["Meetings & projects", "operations"]] },
   { id: "communications", label: "Communication Center", icon: Mail, groups: [["Messaging", "communications"]] },
+  { id: "certifications", label: "Certifications", icon: Award, groups: [["Certifications", "certifications"]] },
+  { id: "certification-management", label: "Manage Certifications", icon: ClipboardCheck, groups: [["Manage Certifications", "certification-management"]] },
   { id: "cards", label: "ID cards", icon: CreditCard, groups: [["ID cards", "cards"]] },
   { id: "announcements", label: "Announcements", icon: Mail, groups: [["Announcements", "announcements"]] },
   { id: "tools", label: "Finance", icon: Wallet, groups: [["Finance", "finance"]] },

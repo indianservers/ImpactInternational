@@ -123,8 +123,8 @@ export default function CertifiedPeople() {
 
   if (!canReview) return <section className="panel">Certification register access is restricted.</section>;
   return <>
-    <PageHeader title="Certification register" description="Program registrations and certificates for club members and independent participants."/>
-    {me?.platformAdmin && <p><Link to="/app/certifications">Manage certification programs</Link></p>}
+    <PageHeader title={canIssue ? "Manage Certifications" : "Certification register"} description="Program registrations and certificates for club members and independent participants."/>
+    {canIssue && <p><Link to="/app/certifications">Manage certification programs</Link></p>}
     <div className="section-heading">
       <h2>Participants</h2>
       {canIssue && <button onClick={() => setAdding(!adding)}>{adding ? "Close form" : "Add participant"}</button>}

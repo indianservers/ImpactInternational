@@ -51,6 +51,7 @@ public static class MembershipImport
         "joinedAt",
         "profession",
         "industry",
+        "benevolentFund",
     ];
 
     public static TabularData Parse(
@@ -171,6 +172,15 @@ public static class MembershipImport
                 return index >= 0 && index < row.Length ? row[index].Trim() : "";
             }
         );
+
+    internal static bool? BenevolentFund(Dictionary<string, string> values) =>
+        values.GetValueOrDefault("benevolentFund", "").Trim().ToLowerInvariant() switch
+        {
+            "" => null,
+            "yes" or "y" or "true" or "1" => true,
+            "no" or "n" or "false" or "0" => false,
+            _ => throw new ApiError(400, "Benevolent Fund must be Yes, No, or blank."),
+        };
 
     public static PersonInput Person(Dictionary<string, string> v) =>
         new(

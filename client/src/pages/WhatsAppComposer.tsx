@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { Link } from "react-router-dom";
 
-import { BarChart3, CheckCircle2, Eye, Inbox, Megaphone, MessageCircle, Search, Send, Users } from "lucide-react";
+import { BarChart3, CheckCircle2, ChevronRight, CircleAlert, Eye, Inbox, MessageCircle, Search, Send, Users } from "lucide-react";
 
 import { ErrorBox, useWorkspace } from "../App";
 
@@ -340,15 +340,10 @@ export default function WhatsAppComposer() {
 
   return <div className="wa-compose">
 
-    <header className="wa-header"><div><Link to={root}>Communication Center</Link><h1><MessageCircle aria-hidden="true"/> WhatsApp Communications</h1></div>
-
-      <Link className="button secondary" to={root + "/Campaigns"}><Megaphone size={16}/> View campaigns</Link></header>
-
-    <nav className="wa-nav" aria-label="WhatsApp communications">{nav.map(([label,path],i) =>
-
-      <Link key={path} className={i===0 ? "active" : ""} aria-current={i===0 ? "page" : undefined} to={root+"/"+path}>
-
-        {i===1 ? <Inbox size={16}/> : i===4 ? <BarChart3 size={16}/> : null}{label}</Link>)}</nav>
+    <header className="wa-header">
+      <h1>Compose campaign</h1>
+      <p>Select your audience and prepare your WhatsApp message</p>
+    </header>
 
     <ErrorBox error={error || accounts.error || templates.error || scope.error || audience.error}/>
 
@@ -430,7 +425,7 @@ export default function WhatsAppComposer() {
 
           <p>{mode==="Regions" ? "Selecting a region includes members from its clubs." : "Select clubs across the regions covered by this sender."}</p>
 
-          <label><input type="checkbox" checked={filteredUnits.length>0 && filteredUnits.every(u=>draft.units.includes(u.id))} onChange={e=>changeUnit(filteredUnits.map(u=>u.id),e.target.checked)}/> Select all matching {mode.toLowerCase()}</label>
+          <label className="wa-select-all"><input type="checkbox" checked={filteredUnits.length>0 && filteredUnits.every(u=>draft.units.includes(u.id))} onChange={e=>changeUnit(filteredUnits.map(u=>u.id),e.target.checked)}/> Select all matching {mode.toLowerCase()}</label>
 
           <div className="wa-list">{filteredUnits.map(u=>{
 
@@ -444,11 +439,9 @@ export default function WhatsAppComposer() {
 
             return <div className={"wa-unit"+(checked?" wa-selected":"")} key={u.id}><div className="wa-unit-head">
 
-              <label><input aria-label={u.name} type="checkbox" checked={checked} disabled={inherited} ref={el=>{if(el)el.indeterminate=partial;}} onChange={e=>changeUnit([u.id],e.target.checked)}/><strong>{u.name}</strong></label>
+              <label><input aria-label={u.name} type="checkbox" checked={checked} disabled={inherited} ref={el=>{if(el)el.indeterminate=partial;}} onChange={e=>changeUnit([u.id],e.target.checked)}/><span className="wa-unit-copy"><strong>{u.name}</strong><small>{u.level==="Region" ? u.clubs+" clubs · " : ""}{u.members} members · {u.ready} eligible</small></span></label>
 
-              <span>{u.level==="Region" ? u.clubs+" clubs · " : ""}{u.members} members · {u.ready} eligible</span>
-
-              {u.level==="Region" && <button type="button" className="secondary" aria-expanded={open.includes(u.id)} onClick={()=>setOpen(toggle(open,u.id,!open.includes(u.id)))}>{open.includes(u.id)?"Hide clubs":"Show clubs"}</button>}
+              {u.level==="Region" && <button type="button" className="secondary" aria-expanded={open.includes(u.id)} onClick={()=>setOpen(toggle(open,u.id,!open.includes(u.id)))}>{open.includes(u.id)?"Hide clubs":"Show clubs"}<ChevronRight size={15} aria-hidden="true"/></button>}
 
             </div>{open.includes(u.id) && <div className="wa-unit-children">{children.map(c=><label key={c.id}><input type="checkbox" checked={checked||draft.units.includes(c.id)} disabled={checked} onChange={e=>changeUnit([c.id],e.target.checked)}/>{c.name} · {c.members} members · {c.ready} eligible</label>)}</div>}</div>;
 
@@ -476,7 +469,7 @@ export default function WhatsAppComposer() {
 
         {template && <p className="wa-verified"><CheckCircle2 size={15}/> Approved · {template.language}</p>}
 
-        {!!sender && !templates.isPending && !choices.length && <p>No compatible approved templates. <Link to={root+"/Settings?tab=Providers"}>Sync templates</Link></p>}
+        {!!sender && !templates.isPending && !choices.length && <p className="wa-template-warning"><CircleAlert size={17} aria-hidden="true"/><span>No compatible approved templates.</span><Link to={root+"/Settings?tab=Providers"}>Sync templates</Link></p>}
 
         <label>Message from approved template<textarea value={template?.body || ""} readOnly rows={7}/></label>
 
@@ -517,6 +510,12 @@ export default function WhatsAppComposer() {
         : <button type="button" className="wa-send" disabled={!canSend} onClick={()=>showReview()}>Review &amp; send to {ready.toLocaleString()}</button>}
 
     </footer>
+
+    <nav className="wa-nav" aria-label="WhatsApp communications">{nav.map(([label,path],i) =>
+
+      <Link key={path} className={i===0 ? "active" : ""} aria-current={i===0 ? "page" : undefined} to={root+"/"+path}>
+
+        {i===1 ? <Inbox size={16}/> : i===4 ? <BarChart3 size={16}/> : null}{label}</Link>)}</nav>
 
   </div>;
 
