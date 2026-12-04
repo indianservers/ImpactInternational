@@ -788,6 +788,32 @@ public class MembershipService(
                 .ExecuteUpdateAsync(u => u.SetProperty(x => x.MembershipId, other));
     }
 
+    public async Task LinkSavedMembership(Membership member, Person person, Guid actor)
+    {
+        if (!await AnnualDues.Applies(Db, member.TenantId) || member.Club.Status != "Active")
+            return;
+
+        if (member.Status == "Inactive")
+        {
+            var latest = await Db.MembershipHistory.Where(h => h.MembershipId == member.Id)
+                .OrderByDescending(h => h.EffectiveAt).ThenByDescending(h => h.RecordedAt)
+                .Select(h => h.Reason).FirstOrDefaultAsync();
+            if (latest == null || !latest.StartsWith("Missing details", StringComparison.OrdinalIgnoreCase))
+                return;
+        }
+        await MemberAccounts.Provision(Db, [person.Id]);
+        await Db.Entry(person).ReloadAsync();
+        if (member.Status != "Inactive" || person.UserId == null)
+            return;
+
+        // Activate only when the saved email uniquely identifies the linked account.
+        var usableEmail = await Db.Users.AnyAsync(u => u.Id == person.UserId && u.Verified
+            && Db.PersonContacts.Any(c => c.PersonId == person.Id && c.Kind == "Email" && c.NormalizedValue == u.Email)
+            && !Db.PersonContacts.Any(c => c.PersonId != person.Id && c.Kind == "Email" && c.NormalizedValue == u.Email));
+        if (usableEmail)
+            await ChangeStatus(member, "Active", "Activated after saving a unique email", actor);
+    }
+
     public async Task ChangeStatus(
         Membership m,
         string status,
@@ -850,6 +876,12 @@ public class MembershipService(
         {
             if (m.Person.UserId != null)
                 await Grant(m, m.Person.UserId.Value);
+            else
+            {
+                await Db.SaveChangesAsync();
+                await MemberAccounts.Provision(Db, [m.PersonId]);
+                await Db.Entry(m.Person).ReloadAsync();
+            }
             if (!await Db.DigitalCards.AnyAsync(x => x.MembershipId == m.Id && x.RevokedAt == null))
                 Card(m);
         }

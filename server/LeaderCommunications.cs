@@ -60,6 +60,15 @@ public static class LeaderCommunications
                 }
             }
             var positions = await db.OfficerPositions.Where(p => p.TenantId == tenant.Id).ToListAsync();
+            var secretaryRole = roles.SingleOrDefault(r => r.Name == "Club Secretary");
+            if (secretaryRole != null)
+            foreach (var clubLevel in levels.Where(l => l.IsClub))
+            {
+                var secretary = positions.FirstOrDefault(p => p.LevelId == clubLevel.Id && p.Title == "Club Secretary")
+                    ?? positions.FirstOrDefault(p => p.LevelId == clubLevel.Id && p.Title == "Secretary");
+                if (secretary != null)
+                    secretary.GrantRoleId ??= secretaryRole.Id;
+            }
             foreach (var (roleName, levelName) in PresidentLevels)
             {
                 var level = levels.SingleOrDefault(l => l.Name == levelName);

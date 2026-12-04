@@ -7,9 +7,18 @@ public record DelegatedPositionInput(string Role, string Portfolio, Guid? Member
 
 public static class DelegatedPositions
 {
-    internal static readonly string[] ClubRoles = ["Club President", "Club Secretary", "Club Treasurer", "Club Manager"];
-    private static readonly string[] RegionRoles = ["Regional President", "Regional Director"];
-    private static readonly string[] NationalRoles = ["National President", "National Secretary", "National Treasurer"];
+    internal static readonly string[] ClubRoles = ["Club President", "Club Secretary", "Club Treasurer", "Club Manager", ..IciPolicy.ClubSupportingRoles];
+    private static readonly string[] RegionRoles = ["Regional President", "Regional Director", ..IciPolicy.RegionalSupportingRoles];
+    private static readonly string[] NationalRoles = [
+        "National President", "National Vice President", "National Secretary", "National Treasurer",
+        "National Director", "National Coordinator", ..IciPolicy.NationalAdvisoryRoles,
+    ];
+
+    private static bool MultipleHolders(string role) =>
+        role is "National Vice President" or "National Director" || IciPolicy.SupportingRole(role);
+
+    private static string[] Portfolios(string role) =>
+        IciPolicy.Roles.FirstOrDefault(definition => definition.Name == role)?.Portfolios ?? [];
 
     private sealed record Scope(Assignment Assignment, string[] Levels, bool Administrator)
     {
@@ -78,7 +87,14 @@ public static class DelegatedPositions
                                      && allowedRoles.Contains(role.Name)
                                  orderby user.Name
                                  select new { holder.Id, Role = role.Name, Portfolio = holder.IciPortfolio, user.Name }).ToListAsync();
-            return new { roles = allowedRoles, portfolios = allowedRoles.Contains("Regional Director") ? IciPolicy.ActivityPortfolios : [], holders };
+            return new
+            {
+                roles = allowedRoles,
+                portfolios = allowedRoles.Contains("Regional Director") ? IciPolicy.ActivityPortfolios : [],
+                rolePortfolios = allowedRoles.ToDictionary(role => role, Portfolios),
+                multipleRoles = allowedRoles.Where(MultipleHolders).ToArray(),
+                holders,
+            };
         });
 
         api.MapGet("/{orgId:guid}/members", async (Guid orgId, string? search, Access access, int page = 1) =>
@@ -113,21 +129,41 @@ public static class DelegatedPositions
                 "This workspace no longer has assignment authority.", 403);
             var (unit, level) = await Unit(access, scope, orgId);
             Check(scope.RolesFor(level).Contains(input.Role), "Choose a position for this unit.", 403);
-            Check(input.Role == "Regional Director" ? IciPolicy.ActivityPortfolios.Contains(input.Portfolio) : input.Portfolio == "",
+            var portfolios = Portfolios(input.Role);
+            Check(portfolios.Length == 0 ? input.Portfolio == "" : portfolios.Contains(input.Portfolio),
                 "Choose a valid portfolio for this position.");
             var role = await access.Db.Roles.SingleOrDefaultAsync(r => r.TenantId == assignment.TenantId && r.Name == input.Role)
                 ?? throw new ApiError(409, "This role has not been configured for the association.");
-            var occupants = await access.Db.Assignments.Where(a => a.TenantId == assignment.TenantId && a.OrgId == unit.Id
-                && a.RoleId == role.Id && a.IciPortfolio == input.Portfolio).Take(2).ToListAsync();
-            Check(occupants.Count < 2, "Multiple holders exist for this position. Resolve the duplicate assignments in administration.", 409);
-            var current = occupants.SingleOrDefault();
+            var occupants = access.Db.Assignments.Where(a => a.TenantId == assignment.TenantId && a.OrgId == unit.Id
+                && a.RoleId == role.Id && a.IciPortfolio == input.Portfolio);
+            var multiple = MultipleHolders(input.Role);
+            Assignment? current;
+            if (multiple)
+            {
+                Check(!input.MembershipId.HasValue || !input.CurrentAssignmentId.HasValue,
+                    "Add a new holder or remove an existing holder separately.");
+                current = input.CurrentAssignmentId.HasValue
+                    ? await occupants.SingleOrDefaultAsync(a => a.Id == input.CurrentAssignmentId) : null;
+            }
+            else
+            {
+                var matches = await occupants.Take(2).ToListAsync();
+                Check(matches.Count < 2, "Multiple holders exist for this position. Resolve the duplicate assignments in administration.", 409);
+                current = matches.SingleOrDefault();
+            }
             Check(current?.Id == input.CurrentAssignmentId, "The position changed. Refresh and try again.", 409);
 
             Membership? member = null;
             if (input.MembershipId.HasValue)
             {
-                member = await Candidates(access, scope.Assignment, unit, level != "Club").Include(m => m.Person).SingleOrDefaultAsync(m => m.Id == input.MembershipId && m.Person.UserId != null);
-                Check(member != null, "Choose an active member with a linked account in this unit.", 404);
+                member = await Candidates(access, scope.Assignment, unit, level != "Club").Include(m => m.Person).SingleOrDefaultAsync(m => m.Id == input.MembershipId);
+                Check(member != null, "Choose an active member in this unit.", 404);
+                if (member!.Person.UserId == null)
+                {
+                    await MemberAccounts.Provision(access.Db, [member.PersonId]);
+                    await access.Db.Entry(member.Person).ReloadAsync();
+                }
+                Check(member.Person.UserId != null, "Add a unique email to this member’s profile so their sign-in account can be linked.", 409);
                 if (current?.UserId == member!.Person.UserId)
                     return Results.NoContent();
             }

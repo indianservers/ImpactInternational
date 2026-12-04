@@ -92,7 +92,7 @@ public static class GovernanceSetup
                                 + "-"
                                 + (i + 1).ToString("00"),
                             Mandatory = level.IsClub && titles[i] is "President" or "Secretary",
-                            MaximumHolders = titles[i] == "Board Director" ? null : 1,
+                            MaximumHolders = titles[i] is "Board Director" or "National Vice President" or "National Director" ? null : 1,
                         }
                     );
             }

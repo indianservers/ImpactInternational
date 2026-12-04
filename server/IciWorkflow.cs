@@ -112,7 +112,7 @@ public static class IciWorkflow
         Check(await a.Db.Assignments.AnyAsync(w => w.UserId == user!.Id && w.TenantId == acting.TenantId) || await a.Db.Memberships.AnyAsync(m => m.TenantId == acting.TenantId && m.Person.UserId == user!.Id), "Account is outside this association.", 403);
         var regions = input.RegionIds ?? [];
         await IciPolicy.ValidateAssignment(a, acting.TenantId, input.OrgId, role!.Name, input.Portfolio, input.Slot, regions);
-        Check(!await a.Db.Assignments.AnyAsync(w => w.UserId == user!.Id && w.OrgId == input.OrgId && w.RoleId == role.Id && w.IciPortfolio == input.Portfolio && w.IciSlot == input.Slot), "This assignment already exists.", 409);
+        Check(!await a.Db.Assignments.AnyAsync(w => w.UserId == user!.Id && w.OrgId == input.OrgId && w.RoleId == role.Id), "This member already holds this role in the selected unit. Edit the existing assignment to change its portfolio or coverage.", 409);
         var result = new Assignment { TenantId = acting.TenantId, OrgId = input.OrgId, RoleId = role.Id, UserId = user!.Id, MembershipId = membershipId, IciPortfolio = input.Portfolio, IciSlot = input.Slot };
         a.Db.Assignments.Add(result);
         foreach (var id in regions) a.Db.IciRegionCoverages.Add(new() { TenantId = acting.TenantId, AssignmentId = result.Id, RegionId = id });

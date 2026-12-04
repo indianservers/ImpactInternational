@@ -373,7 +373,9 @@ public static class ClubGovernanceEndpoints
                             && p.LevelId == o.LevelId
                             && p.Mandatory
                             && p.Active
-                            && !current.Any(a => a.OrgId == o.Id && a.PositionId == p.Id)
+                            && !current.Any(a => a.OrgId == o.Id && (a.PositionId == p.Id
+                                || p.GrantRoleId != null && a.GrantRoleId == p.GrantRoleId))
+                            && !assignedOfficers.Any(a => a.OrgId == o.Id && a.RoleId == p.GrantRoleId)
                         select p.Id
                     ).CountAsync(),
                     countries = await clubs

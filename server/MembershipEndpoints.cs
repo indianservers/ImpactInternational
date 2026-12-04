@@ -546,12 +546,19 @@ public static class MembershipEndpoints
             "/members/{id:guid}/person",
             async (Guid id, PersonInput r, MembershipService s) =>
             {
-                await using var tx = await s.Db.Database.BeginTransactionAsync();
+                var w = await s.Access.Workspace("members.manage");
+                await using var tx = await s.Access.Mutation(w);
+                await s.Lock(id);
                 var m = await s.Find(id, "members.manage", false);
                 var p = await s.People.SingleAsync(x => x.Id == m.PersonId);
                 await s.Lock(p.Id);
                 await s.UpdatePerson(p, r);
-                s.Activity(m, (await s.Access.User()).Id, "profile.updated");
+                s.Activity(m, w.UserId, "profile.updated");
+                await s.Db.SaveChangesAsync();
+
+                if (m.Status is "Inactive" or "Active")
+                    await s.LinkSavedMembership(m, p, w.UserId);
+
                 await s.Db.SaveChangesAsync();
                 await tx.CommitAsync();
                 return Results.NoContent();

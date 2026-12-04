@@ -1483,28 +1483,13 @@ function ScopeFields({ definition, form: f, set, regions }: any) {
           </select>
         </label>
       )}
-      {f.role === "National Vice President" && (
-        <label>
-          NVP slot
-          <select
-            required
-            value={f.slot}
-            onChange={(e) => set({ ...f, slot: e.target.value })}
-          >
-            <option value="">Choose slot</option>
-            {["NVP 1", "NVP 2", "NVP 3", "NVP 4"].map((s) => (
-              <option key={s}>{s}</option>
-            ))}
-          </select>
-        </label>
-      )}
       {[
         "National Vice President",
         "Office Bearers",
         "National Secretary",
       ].includes(f.role) && (
         <fieldset>
-          <legend>Assigned regions</legend>
+          <legend>{f.role === "National Vice President" ? "Assigned regions (optional)" : "Assigned regions"}</legend>
           {regions.map((o: any) => (
             <label className="check-row" key={o.id}>
               <input

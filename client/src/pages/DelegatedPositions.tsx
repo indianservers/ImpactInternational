@@ -60,7 +60,7 @@ function PositionEditor({ orgId, showClub }: { orgId: string; showClub: boolean 
   const [page, setPage] = useState(1);
   const [candidate, setCandidate] = useState("");
   const [notice, setNotice] = useState("");
-  const positions = useQuery<{ roles: string[]; portfolios: string[]; holders: Holder[] }>({
+  const positions = useQuery<{ roles: string[]; rolePortfolios: Record<string, string[]>; multipleRoles: string[]; holders: Holder[] }>({
     queryKey: ["delegated-positions", w?.id, orgId],
     queryFn: () => api(base + "/" + orgId),
   });
@@ -69,18 +69,20 @@ function PositionEditor({ orgId, showClub }: { orgId: string; showClub: boolean 
     queryFn: () => api(base + "/" + orgId + "/members?" + new URLSearchParams({ search: search.trim(), page: String(page) })),
     enabled: !!position,
   });
-  const slots = positions.data?.roles.flatMap(role => (role === "Regional Director" ? positions.data!.portfolios : [""])
+  const slots = positions.data?.roles.flatMap(role => (positions.data!.rolePortfolios[role]?.length ? positions.data!.rolePortfolios[role] : [""])
     .map(portfolio => ({ role, portfolio, key: role + "|" + portfolio, label: portfolio ? role + " · " + portfolio : role }))) ?? [];
   const slot = slots.find(item => item.key === position);
   const holderFor = (role: string, portfolio: string) => positions.data?.holders.filter(holder => holder.role === role && holder.portfolio === portfolio) ?? [];
   const holders = slot ? holderFor(slot.role, slot.portfolio) : [];
-  const holder = holders[0];
+  const multiple = !!slot && !!positions.data?.multipleRoles.includes(slot.role);
+  const holder = multiple ? undefined : holders[0];
+  const editable = multiple || holders.length < 2;
   const update = useMutation({
-    mutationFn: (membershipId: string | null) => api(base + "/" + orgId, "PUT", {
-      role: slot?.role, portfolio: slot?.portfolio, membershipId, currentAssignmentId: holder?.id ?? null,
+    mutationFn: ({ membershipId, currentAssignmentId }: { membershipId: string | null; currentAssignmentId: string | null }) => api(base + "/" + orgId, "PUT", {
+      role: slot?.role, portfolio: slot?.portfolio, membershipId, currentAssignmentId,
     }),
-    onSuccess: async (_, membershipId) => {
-      setNotice(membershipId ? "Position saved." : "Position is now vacant.");
+    onSuccess: async (_, { membershipId }) => {
+      setNotice(membershipId ? "Officer assigned." : "Officer removed.");
       setCandidate("");
       await Promise.all([
         client.invalidateQueries({ queryKey: ["delegated-positions", w?.id, orgId] }),
@@ -98,7 +100,7 @@ function PositionEditor({ orgId, showClub }: { orgId: string; showClub: boolean 
     <ErrorBox error={positions.error || members.error || update.error} />
     {positions.isPending && <Skeleton />}
     {notice && <p role="status">{notice}</p>}
-    {slots.length > 0 && <form className="form-stack" onSubmit={e => { e.preventDefault(); if (candidate && slot && holders.length < 2) update.mutate(candidate); }}>
+    {slots.length > 0 && <form className="form-stack" onSubmit={e => { e.preventDefault(); if (candidate && slot && editable) update.mutate({ membershipId: candidate, currentAssignmentId: holder?.id ?? null }); }}>
       <label>Position<select required value={position} onChange={e => { setPosition(e.target.value); setCandidate(""); setSearch(""); setPage(1); setNotice(""); update.reset(); }}>
         <option value="">Choose a position</option>
         {slots.map(item => {
@@ -106,15 +108,25 @@ function PositionEditor({ orgId, showClub }: { orgId: string; showClub: boolean 
           return <option key={item.key} value={item.key}>{item.label} — {holders.map(person => person.name).join(", ") || "Vacant"}</option>;
         })}
       </select></label>
-      {slot && holders.length > 1 && <p>Multiple holders are assigned. Resolve the duplicate assignments in administration.</p>}
-      {slot && holders.length < 2 && <>
+      {slot && !editable && <p>Multiple holders are assigned. Resolve the duplicate assignments in administration.</p>}
+      {slot && multiple && holders.length > 0 && <div>
+        <h3>Assigned officers</h3>
+        <ul>{holders.map(officer => <li key={officer.id}>
+          {officer.name}{" "}
+          <button type="button" className="secondary" disabled={update.isPending} onClick={() => {
+            if (window.confirm(`Remove ${officer.name} from ${slot.label}?`))
+              update.mutate({ membershipId: null, currentAssignmentId: officer.id });
+          }}>Remove</button>
+        </li>)}</ul>
+      </div>}
+      {slot && editable && <>
         <label>Find member<input maxLength={100} value={search} onChange={e => { setSearch(e.target.value); setCandidate(""); setPage(1); }} placeholder="Name or membership ID" /></label>
         <label>Member<select required value={candidate} onChange={e => setCandidate(e.target.value)}>
           <option value="">{members.isPending ? "Loading members…" : "Choose a member"}</option>
-          {members.data?.items.map(member => <option key={member.id} value={member.id} disabled={!member.accountLinked}>{member.name} · {member.number}{showClub ? " · " + member.club : ""}{member.accountLinked ? "" : " · Account required"}</option>)}
+          {members.data?.items.map(member => <option key={member.id} value={member.id} >{member.name} · {member.number}{showClub ? " · " + member.club : ""}{member.accountLinked ? "" : " · Account required"}</option>)}
         </select></label>
         {members.data?.total === 0 && <p>No matching active members.</p>}
-        {members.data?.items.some(member => !member.accountLinked) && <p>Members marked Account required need a unique email or a link to their existing account.</p>}
+        {members.data?.items.some(member => !member.accountLinked) && <p>A sign-in account is set up automatically when the member has a unique email.</p>}
         {members.data && <div className="header-actions">
           <span>{members.data.total} matching members · Page {page}</span>
           <button type="button" className="secondary" disabled={page === 1} onClick={() => { setPage(page - 1); setCandidate(""); }}>Previous</button>
@@ -123,7 +135,7 @@ function PositionEditor({ orgId, showClub }: { orgId: string; showClub: boolean 
         <div className="header-actions">
           <button type="submit" disabled={!candidate || update.isPending}>{holder ? "Replace officer" : "Assign officer"}</button>
           {holder && <button type="button" className="secondary" disabled={update.isPending} onClick={() => {
-            if (window.confirm("Vacate " + slot.label + " and remove " + holder.name + "’s role access?")) update.mutate(null);
+            if (window.confirm("Vacate " + slot.label + " and remove " + holder.name + "’s role access?")) update.mutate({ membershipId: null, currentAssignmentId: holder.id });
           }}>Vacate position</button>}
         </div>
       </>}
