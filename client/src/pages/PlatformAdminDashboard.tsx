@@ -8,7 +8,7 @@ import { ErrorBox, Skeleton, useWorkspace } from "../App";
 import DashboardBanner from "./DashboardBanner";
 
 const count = (n:number) => n.toLocaleString();
-const icons = [Building2,Network,Users,Users,Crown,Gavel,UserPlus,Layers,ShieldCheck,Activity];
+const icons = [Building2,Network,Users,Users,Crown,Gavel,UserPlus,Layers,ShieldCheck,Activity,Heart];
 function Line({ data, field, label }: {data:any[],field:string,label:string}) {
   const max=Math.max(1,...data.map(d=>d[field]));
   const points=data.map((d,i)=>`${12+i*276/Math.max(1,data.length-1)},${95-d[field]/max*80}`).join(" ");

@@ -31,6 +31,14 @@ public static class ImpactStructure
         if (!await db.TrainingPrograms.AnyAsync(p => p.TenantId == tenant.Id))
             foreach (var name in new[] { "Train the Trainer", "Digital Marketing", "AI" })
                 db.TrainingPrograms.Add(new TrainingProgram { TenantId = tenant.Id, Name = name });
+        var programNames = await db.TrainingPrograms.Where(p => p.TenantId == tenant.Id).Select(p => p.Name).ToListAsync();
+        foreach (var name in new[] { "Young Minds", "Effective Public Speaking", "Train the Trainers" })
+        {
+            var aliases = TrainingCertifications.ProgramAliases(name);
+            if (!programNames.Any(p => aliases.Contains(p, StringComparer.OrdinalIgnoreCase))
+                && !db.TrainingPrograms.Local.Any(p => p.TenantId == tenant.Id && aliases.Contains(p.Name, StringComparer.OrdinalIgnoreCase)))
+                db.TrainingPrograms.Add(new TrainingProgram { TenantId = tenant.Id, Name = name });
+        }
         foreach (var name in ActivityPolicy.Types)
             if (!await db.EventTypes.AnyAsync(t => t.TenantId == tenant.Id && t.Name == name))
                 db.EventTypes.Add(new EventType { TenantId = tenant.Id, Name = name });

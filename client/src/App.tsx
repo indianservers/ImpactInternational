@@ -311,7 +311,7 @@ function Shell() {
   );
   const visibleSections = navigationSections.map((section) => ({
     ...section,
-    tabs: section.tabs.filter((tab) => (tab.to !== "/app/certified-people" || me.data?.platformAdmin) &&
+    tabs: section.tabs.filter((tab) => (tab.to !== "/app/certified-people" || !!w && (me.data?.platformAdmin || ["National President", "National Secretary", "National Treasurer"].includes(w.role))) &&
       (tab.to !== "/app/finance" || showLeadershipFinance) &&
       canOpenTab(tab, w?.permissions || [], experience.data?.disabledFeatures || [])),
   })).filter((section) => section.tabs.length > 0);

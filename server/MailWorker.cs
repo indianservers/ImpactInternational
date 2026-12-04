@@ -184,6 +184,33 @@ public class MailWorker(
                                 await tx.CommitAsync(stoppingToken);
                                 continue;
                             }
+                            if (mail.Channel == "WhatsApp" && mail.Kind == "communication.broadcast")
+                            {
+                                var broadcastMessage = await db.CommunicationMessages.Where(m => m.Id == mail.CommunicationId)
+                                    .Select(m => new { m.BroadcastId, m.ClientKey, m.PersonId }).SingleAsync(stoppingToken);
+                                var prefix = broadcastMessage.ClientKey[..(broadcastMessage.ClientKey.LastIndexOf(':') + 1)];
+                                var branch = communications.A.Tree(mail.TenantId!.Value, mail.OrgId!.Value).Select(o => o.Id);
+                                var currentMember = await db.Memberships.AnyAsync(m => m.TenantId == mail.TenantId
+                                    && m.PersonId == broadcastMessage.PersonId && branch.Contains(m.ClubId)
+                                    && m.Status == "Active" && m.Club.Status == "Active"
+                                    && (m.EndsAt == null || m.EndsAt > DateTimeOffset.UtcNow), stoppingToken);
+                                var seen = await (from delivery in db.Mails
+                                                  join other in db.CommunicationMessages on delivery.CommunicationId equals other.Id
+                                                  where delivery.Id != mail.Id && other.BroadcastId == broadcastMessage.BroadcastId
+                                                      && other.ClientKey.StartsWith(prefix) && delivery.Recipient == contact.Address
+                                                      && !delivery.Suppressed
+                                                  select delivery.Id).AnyAsync(stoppingToken);
+                                if (!currentMember || seen)
+                                {
+                                    mail.Suppressed = true;
+                                    mail.DeliveryStatus = "Suppressed";
+                                    mail.LastError = currentMember ? "Duplicate destination number" : "Membership not current";
+                                    await db.SaveChangesAsync(stoppingToken);
+                                    await Touch();
+                                    await tx.CommitAsync(stoppingToken);
+                                    continue;
+                                }
+                            }
                             mail.Recipient = contact.Address;
                             var pref = await db.CommunicationPreferences.SingleOrDefaultAsync(
                                 p => p.UserId == mail.UserId && p.Channel == mail.Channel,

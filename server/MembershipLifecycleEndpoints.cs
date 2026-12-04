@@ -533,6 +533,7 @@ public static class MembershipLifecycleEndpoints
                 s.Db.AnnualDuesPayments.Add(new AnnualDuesPayment
                 {
                     MembershipId = next.Id, CycleYear = year, Amount = payment.Amount, PaidOn = payment.PaidOn,
+                    AssessedAmount = payment.AssessedAmount,
                 });
             }
         }

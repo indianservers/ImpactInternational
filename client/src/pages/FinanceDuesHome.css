@@ -69,6 +69,9 @@
 .annual-dues-member-details dd { margin: 3px 0 0; font-weight: 600; }
 .annual-dues-payment { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
 .annual-dues-payment label { display: grid; gap: 6px; }
+.annual-dues-select { margin-inline-end: 0.5rem; vertical-align: middle; }
+.annual-dues-selection { max-block-size: 16rem; overflow: auto; padding-inline-start: 0; list-style: none; }
+.annual-dues-selection label { display: flex; align-items: center; gap: 0.5rem; padding-block: 0.25rem; }
 .annual-phone-label { display: none; }
 @media (max-width: 720px) {
   .annual-dues-report { gap: 14px; }
@@ -114,4 +117,166 @@
 }
 @media (max-width: 370px) {
   .annual-dues-grid > table > tbody > tr { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.annual-dues-report button.dues-preset {
+  color: #fff;
+  white-space: nowrap;
+}
+.annual-dues-report button.dues-preset-first { background: #067447; border-color: #067447; }
+.annual-dues-report button.dues-preset-second { background: #0753c9; border-color: #0753c9; }
+
+/* Dues & Membership workspace */
+.dues-reference {
+  --dues-ink: var(--op-ink, #101934);
+  --dues-line: var(--op-line, #dbe0eb);
+  --dues-surface: var(--op-paper, #fff);
+  gap: 18px;
+}
+.dues-titlebar, .dues-header-actions, .dues-year, .dues-quick-strip,
+.dues-tabs, .dues-filters, .dues-progress, .dues-identity {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.dues-titlebar { flex-wrap: wrap; gap: 18px 26px; }
+.dues-titlebar h1 { margin: 0; font-size: clamp(24px, 2vw, 32px); line-height: 1.15; }
+.dues-titlebar p { margin: 3px 0 0; color: var(--op-muted); font-size: 14px; }
+.dues-year { font-size: 13px; padding-inline-start: 20px; border-inline-start: 1px solid var(--dues-line); }
+.dues-header-actions { margin-inline-start: auto; flex-wrap: wrap; }
+.app-shell .operations .dues-reference .dues-export {
+  display: inline-flex; align-items: center; gap: 8px;
+  background: #56677e !important; border-color: #56677e !important; color: #fff !important;
+}
+.dues-reference .annual-dues-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px; }
+.dues-reference .annual-dues-kpis > div {
+  display: flex; align-items: center; gap: 15px; min-height: 82px; padding: 12px 18px;
+  border-radius: 10px; box-shadow: 0 2px 5px #1327490c;
+}
+.dues-reference .annual-dues-kpis strong { display: block; font-size: clamp(18px, 1.7vw, 27px); }
+.dues-reference .annual-dues-kpis span { font-size: 13px; color: var(--dues-ink); }
+.dues-reference .annual-dues-kpis .dues-metric-icon {
+  width: 48px; height: 48px; display: grid; place-items: center; border-radius: 11px; flex: 0 0 48px;
+}
+.dues-reference .annual-dues-kpis .dues-gold { color: #925a00; background: #fcf2df; }
+.dues-reference .annual-dues-kpis .dues-green { color: #007a37; background: #e2f6e8; }
+.dues-reference .annual-dues-kpis .dues-blue { color: #0050d8; background: #e7effe; }
+.dues-reference .annual-dues-kpis .dues-red { color: #b92516; background: #fce8e5; }
+.dues-tabs { flex-wrap: wrap; border-bottom: 1px solid var(--dues-line); }
+.app-shell .operations .dues-reference .dues-tabs button {
+  background: transparent !important; color: var(--dues-ink) !important; box-shadow: none !important;
+  border: 1px solid transparent !important; border-radius: 8px; padding: 10px 15px;
+}
+.app-shell .operations .dues-reference .dues-tabs button[aria-pressed="true"] {
+  background: #fcf3e3 !important; border-color: #ead6af !important; border-bottom: 3px solid #bd810c !important;
+  color: #101934 !important;
+}
+.dues-quick, .dues-tree, .dues-reference .dues-member-panel {
+  border: 1px solid var(--dues-line); background: var(--dues-surface); border-radius: 11px;
+  box-shadow: 0 2px 5px #1327490c; min-width: 0;
+}
+.dues-quick { padding: 8px 16px; }
+.dues-quick-strip { flex-wrap: wrap; min-height: 32px; }
+.dues-quick h2 { font-size: 14px; margin: 0 8px 0 0; }
+.dues-quick strong { padding: 4px 15px; border: 1px solid; border-radius: 6px; font-size: 14px; }
+.dues-amount-first { background: #e6f5eb; color: #006539; }
+.dues-amount-second { background: #e8efff; color: #0649c7; }
+.dues-managed { display: inline-flex; align-items: center; gap: 7px; color: #312263; background: #eee8fc; padding: 4px 9px; border-radius: 6px; font-size: 12px; }
+.app-shell .operations .dues-reference button.dues-edit {
+  margin-inline-start: auto; background: transparent !important; border-color: transparent !important; color: #0b53c7 !important; box-shadow: none !important;
+}
+.dues-columns { display: grid; grid-template-columns: minmax(205px, 22%) minmax(0, 1fr); gap: 13px; }
+.dues-tree { padding: 14px 11px; }
+.dues-tree h2 { font-size: 18px; margin: 0 4px 12px; }
+.dues-search { position: relative; display: flex; align-items: center; min-width: 0; }
+.dues-search svg { position: absolute; left: 10px; pointer-events: none; color: var(--op-muted); }
+.app-shell .operations .dues-reference .dues-search input { width: 100%; padding-inline-start: 33px; min-width: 0; }
+.dues-tree > .dues-search { margin: 0 4px 10px; }
+.dues-tree-branch { border-top: 1px solid var(--dues-line); padding-block: 4px; }
+.dues-tree-region { display: flex; align-items: center; }
+.app-shell .operations .dues-reference .dues-tree button {
+  background: transparent !important; border: 0 !important; box-shadow: none !important;
+  color: var(--dues-ink) !important; text-align: left; padding: 7px 5px;
+}
+.app-shell .operations .dues-reference .dues-tree button.dues-tree-node {
+  display: flex; justify-content: flex-start; align-items: center; gap: 8px;
+  width: 100%; white-space: normal; min-width: 0; font-size: 12px;
+}
+.app-shell .operations .dues-reference .dues-tree button.dues-tree-club { margin-inline-start: 16px; width: calc(100% - 16px); }
+.app-shell .operations .dues-reference .dues-tree button[aria-current="true"] {
+  background: #fcf0d9 !important; color: #101934 !important; box-shadow: inset 3px 0 #cb8e0b !important;
+}
+.dues-tree-node svg { flex-shrink: 0; }
+.dues-tree-node small { margin-inline-start: auto; padding: 2px 7px; color: #182441; background: #e8ecf3; border-radius: 12px; }
+.dues-reference .dues-member-panel { padding: 10px 12px; }
+.dues-reference .dues-panel-head { margin-bottom: 0; padding: 0 4px 10px; border-bottom: 1px solid var(--dues-line); }
+.dues-panel-head h2 { margin-top: 4px; font-size: 22px; }
+.dues-panel-head p { margin: 3px 0 0; }
+.dues-progress { font-size: 12px; white-space: nowrap; }
+.dues-progress progress { width: clamp(70px, 10vw, 170px); height: 9px; accent-color: #139658; }
+.dues-filters { flex-wrap: wrap; padding: 9px 0; }
+.dues-filters .dues-search { flex: 0 1 270px; }
+.dues-filters .dues-export { margin-inline-start: auto; }
+.dues-bulk { border-top: 1px solid var(--dues-line); padding: 6px 0; font-size: 12px; }
+.dues-bulk .sf-actions { gap: 6px; }
+.dues-reference .annual-dues-grid > table { table-layout: auto; }
+.dues-reference .annual-dues-grid > table th:first-child { width: 28%; }
+.dues-reference .annual-dues-grid th { background: var(--op-soft); font-size: 11px; }
+.dues-reference .annual-dues-grid :is(th, td) { padding: 7px 8px; }
+.dues-identity { gap: 7px; }
+.dues-identity input.annual-dues-select { width: 15px; height: 15px; margin: 0; padding: 0; flex: 0 0 15px; }
+.dues-avatar {
+  display: grid; width: 34px; height: 34px; place-items: center; flex: 0 0 34px;
+  border-radius: 50%; background: #ece8fa; color: #44327b; font-weight: 700;
+}
+.dues-reference .dues-identity .annual-dues-row-toggle { gap: 3px; min-height: auto; text-align: left; white-space: normal; }
+.dues-reference .dues-identity .annual-dues-row-toggle svg { display: none; }
+.dues-reference .sf-table td small { margin-top: 2px; line-height: 1.25; }
+.dues-status { display: inline-block; border-radius: 14px; padding: 2px 10px; background: #e5e2f0; color: #372d56; font-size: 11px; font-weight: 700; }
+.dues-status[data-active="true"] { background: #d9f3e2; color: #006537; }
+.dues-balance { color: #c02122; }
+.dues-balance[data-paid="true"] { color: #06703d; }
+.dues-row-actions { gap: 5px; }
+.app-shell .operations .dues-reference :is(button.dues-preset, button.dues-activate, .dues-row-actions button.secondary, .dues-bulk button.secondary) {
+  min-height: 30px; padding: 4px 8px; gap: 5px; white-space: nowrap; font-size: 11px; box-shadow: none !important;
+}
+.app-shell .operations .dues-reference button.dues-preset-first { background: #067344 !important; border-color: #067344 !important; color: white !important; }
+.app-shell .operations .dues-reference button.dues-preset-second { background: #0753cc !important; border-color: #0753cc !important; color: white !important; }
+.app-shell .operations .dues-reference button.dues-activate { border-color: #7950e6 !important; color: #5528ad !important; background: #f7f1ff !important; }
+.dues-reference .sf-pager { justify-content: end; }
+.dues-reference .sf-pager > span { margin-right: 0; }
+.dues-reference .sf-pager > .dues-footnote { display: inline-flex; align-items: center; gap: 6px; margin-right: auto; color: var(--op-muted); font-style: italic; }
+@media (min-width: 1140px) {
+  .dues-reference .dues-row-actions { flex-wrap: nowrap; }
+}
+@media (max-width: 1000px) {
+  .dues-reference .annual-dues-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 730px) {
+  .dues-columns { grid-template-columns: minmax(0, 1fr); }
+  .dues-tree { max-height: 230px; overflow: auto; }
+  .dues-year { border: 0; padding-inline-start: 0; }
+  .dues-header-actions { margin-inline-start: 0; }
+  .dues-reference .annual-dues-kpis > div { padding: 8px; gap: 7px; }
+  .dues-reference .annual-dues-kpis .dues-metric-icon { width: 32px; height: 32px; flex-basis: 32px; }
+  .dues-reference .dues-metric-icon svg { width: 18px; }
+}
+
+.finance-command-shell:has(.dues-reference)::before { display: none; }
+.finance-command-shell:has(.dues-reference) {
+  --op-line: #dbe0eb;
+  --op-soft: #f4f6fa;
+}
+.app-shell .operations .dues-reference .dues-year { display: flex; }
+.app-shell .operations .dues-reference :is(.dues-year, .dues-filters) select { width: auto; }
+.app-shell .operations .dues-reference .dues-filters select { min-width: 125px; }
+.app-shell .operations .dues-reference .dues-search { display: flex; }
+.app-shell .operations .dues-reference .dues-search svg { top: 50%; transform: translateY(-50%); }
+.app-shell .operations .dues-reference :is(.dues-row-actions, .dues-bulk) button { display: inline-flex; align-items: center; }
+.dues-progress progress { appearance: none; border: 0; border-radius: 8px; overflow: hidden; background: #dbe0e8; }
+.dues-progress progress::-webkit-progress-bar { background: #dbe0e8; }
+.dues-progress progress::-webkit-progress-value { border-radius: 8px; background: #139658; }
+.dues-progress progress::-moz-progress-bar { border-radius: 8px; background: #139658; }
+.dues-tree { max-height: 720px; overflow: auto; }
+@media (max-width: 730px) {
+  .dues-tree { max-height: 230px; }
 }

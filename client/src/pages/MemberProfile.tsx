@@ -1,3 +1,4 @@
+import { MemberCertifications } from "./Certifications";
 import SectionTabs from "../SectionTabs";
 import { MemberHierarchyDiagram } from "../HierarchyExplorer";
 import { useLanguage } from "../i18n";
@@ -103,6 +104,7 @@ export default function MemberProfile({membershipId,directoryMode}:{membershipId
     "Leadership",
     "Participation",
     "Documents",
+    ...(!directory || own ? ["Certifications"] : []),
     "Privacy & preferences",
     ...(!directory&&w?.permissions.includes("finance.dues.reports")?["Dues & payments"]:[]),
     ...(!directory&&w?.permissions.includes("communications.view")?["Communication"]:[]),
@@ -112,7 +114,7 @@ export default function MemberProfile({membershipId,directoryMode}:{membershipId
     { label: "Profile", sections: ["Complete profile", "Personal details", "Contact information", "Business profile", "Professional"] },
     { label: "Membership", sections: ["Overview", "Membership history", "Organizational hierarchy", "Dues & payments"] },
     { label: "Engagement", sections: ["Leadership", "Participation", "Communication"] },
-    { label: "Records", sections: ["Documents", "Audit history"] },
+    { label: "Records", sections: ["Documents", "Certifications", "Audit history"] },
     { label: "Privacy", sections: ["Privacy & preferences"] },
   ].map(group => ({ ...group, sections: group.sections.filter(section => tabs.includes(section)) })).filter(group => group.sections.length);
   const tab = tabs.includes(requestedTab) ? requestedTab : "Complete profile";
@@ -543,7 +545,8 @@ export default function MemberProfile({membershipId,directoryMode}:{membershipId
               </div>
             </>
           )}
-          {tab === "Documents" && (
+          {tab === "Certifications" && <MemberCertifications personId={own ? undefined : p.id} editable={false}/>}
+        {tab === "Documents" && (
             <>
               <h2>Secure membership documents</h2>
               <p>

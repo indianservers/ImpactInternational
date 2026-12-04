@@ -1,22 +1,179 @@
 import {useState} from "react";
-import {useQuery,useQueryClient} from "@tanstack/react-query";
+import {useQuery, useQueryClient} from "@tanstack/react-query";
 import {Link} from "react-router-dom";
-import {Award,Users,GraduationCap} from "lucide-react";
 import {api} from "../api";
-import {PageHeader,ErrorBox,useWorkspace} from "../App";
+import {PageHeader, ErrorBox, useWorkspace} from "../App";
 import {MemberCertifications} from "./Certifications";
 import "./CertifiedPeople.css";
 
-export function MyCertifications(){
- const qc=useQueryClient(),[error,setError]=useState<unknown>(),[busy,setBusy]=useState(false);
- const q=useQuery<any>({queryKey:["portal-me"],queryFn:()=>api("/portal/me")});
- return <><PageHeader title="My learning & certifications" description="Your workshop achievements, with or without club membership."/><section className="learning-hero"><GraduationCap size={42}/><div><h2>Keep every achievement together</h2><p>Train the Trainer, professional workshops and other certifications share one profile with your club membership.</p><span className="badge">{q.data?.clubMember?"Club member":"Independent participant"}</span></div></section><ErrorBox error={q.error||error}/>{q.data&&(q.data.enrolled||q.data.clubMember)?<MemberCertifications/>:q.data&&<section className="panel"><h2>Join the learning portal</h2><p>No club membership is required. Enroll to record your certifications and workshop history. Certificates you add are self-reported until verified by Platform Admin.</p><button disabled={busy} onClick={async()=>{setBusy(true);try{await api("/portal/enroll","POST",{});await qc.invalidateQueries({queryKey:["portal-me"]});qc.invalidateQueries({queryKey:["member-certifications"]})}catch(e){setError(e)}finally{setBusy(false)}}}>{busy?"Joining…":"Join certification portal"}</button></section>}<p><Link to="/app/apply">Interested in joining a club?</Link></p></>;
+type Program = {id: string; name: string; active: boolean};
+type Registration = {program: string; name: string; email: string; phone: string};
+type Participant = {
+  id: string;
+  name: string;
+  email: string;
+  mobile?: string;
+  clubs: string[];
+  registrations: Registration[];
+  certificates: {id: string; program: string; certificateId: string; verified: boolean}[];
+};
+const nationalPst = ["National President", "National Secretary", "National Treasurer"];
+const displayProgram = (name: string) =>
+  name === "Train the Trainer" ? "Train the Trainers" :
+  name === "Effetive Public Speaking" ? "Effective Public Speaking" : name;
+
+export function MyCertifications() {
+  const qc = useQueryClient();
+  const [programId, setProgramId] = useState("");
+  const [error, setError] = useState<unknown>();
+  const [busy, setBusy] = useState(false);
+  const profile = useQuery<{name: string; email: string; phone: string; enrolled: boolean; clubMember: boolean}>({
+    queryKey: ["portal-me"], queryFn: () => api("/portal/me"),
+  });
+  const programs = useQuery<Program[]>({queryKey: ["training-programs"], queryFn: () => api("/certifications")});
+  const registrations = useQuery<string[]>({queryKey: ["portal-registrations"], queryFn: () => api("/portal/registrations")});
+
+  async function register(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const data = new FormData(e.currentTarget);
+    setBusy(true);
+    setError(undefined);
+    try {
+      await api("/portal/registrations", "POST", {programId, name: data.get("name"), phone: data.get("phone")});
+      await Promise.all([
+        qc.invalidateQueries({queryKey: ["portal-registrations"]}),
+        qc.invalidateQueries({queryKey: ["portal-me"]}),
+        qc.invalidateQueries({queryKey: ["member-certifications"]}),
+      ]);
+      setProgramId("");
+    } catch (error) { setError(error); }
+    finally { setBusy(false); }
+  }
+
+  return <>
+    <PageHeader title="Certifications" description="Register for a program and download your issued certificates. Club membership is optional."/>
+    <ErrorBox error={profile.error || programs.error || registrations.error || error}/>
+    {profile.data && <form className="panel form-stack" onSubmit={register}>
+      <h2>Register for a program</h2>
+      <label>Program<select required value={programId} onChange={e => setProgramId(e.target.value)}>
+        <option value="">Choose a program</option>
+        {programs.data?.filter(p => p.active && !registrations.data?.includes(p.id)).map(p =>
+          <option value={p.id} key={p.id}>{displayProgram(p.name)}</option>)}
+      </select></label>
+      <label>Full name<input name="name" autoComplete="name" defaultValue={profile.data.name} required minLength={2} maxLength={150}/></label>
+      <label>Mobile number<input name="phone" type="tel" autoComplete="tel" defaultValue={profile.data.phone} required maxLength={32}/></label>
+      <label>Verified email<input type="email" value={profile.data.email} readOnly/></label>
+      <button disabled={busy || !programId}>{busy ? "Registering…" : "Register"}</button>
+      {!!registrations.data?.length && <div role="status">
+        <h3>Registered programs</h3>
+        <ul>{programs.data?.filter(p => registrations.data?.includes(p.id)).map(p => <li key={p.id}>{displayProgram(p.name)}</li>)}</ul>
+      </div>}
+    </form>}
+    {profile.data && (profile.data.enrolled || profile.data.clubMember ? <MemberCertifications/> :
+      <section className="panel"><h2>Training certifications</h2><p>No training certifications recorded.</p>
+        <button disabled={busy} onClick={async () => {
+          setBusy(true);
+          setError(undefined);
+          try {
+            await api("/portal/enroll", "POST", {});
+            await qc.invalidateQueries({queryKey: ["portal-me"]});
+          } catch (error) { setError(error); }
+          finally { setBusy(false); }
+        }}>Find certificates for my verified email</button>
+      </section>)}
+  </>;
 }
-export default function CertifiedPeople(){
- const {me,w}=useWorkspace(),qc=useQueryClient();const [search,setSearch]=useState(""),[programId,setProgram]=useState(""),[kind,setKind]=useState("All"),[page,setPage]=useState(1),[selected,setSelected]=useState<any>(),[adding,setAdding]=useState(false),[name,setName]=useState(""),[email,setEmail]=useState(""),[error,setError]=useState<unknown>(),[busy,setBusy]=useState(false);
- const programs=useQuery<any[]>({queryKey:["training-programs",w?.id],queryFn:()=>api("/certifications"),enabled:!!me?.platformAdmin});
- const q=useQuery<any>({queryKey:["certified-people",w?.id,search,programId,kind,page],queryFn:()=>api("/platform/participants?"+new URLSearchParams({search,programId,kind,page:String(page)}).toString().replace("programId=&","")),enabled:!!me?.platformAdmin&&!!w});
- async function refresh(){await qc.invalidateQueries({queryKey:["certified-people"]});await qc.invalidateQueries({queryKey:["member-certifications"]})}
- if(!me?.platformAdmin)return <section className="panel">Only Platform Admin can manage certified people.</section>;
- return <><PageHeader title="Certified people" description="A shared learning community for independent participants and club members."/><section className="learning-hero"><Award size={42}/><div><h2>One person. Every achievement.</h2><p>Manage Train the Trainer graduates and other certified participants. Existing club members keep their original profile.</p><Link to="/app/certifications">Manage certification programs →</Link></div></section><div className="section-heading"><h2><Users size={22}/> Participant register</h2><button onClick={()=>setAdding(!adding)}>Add participant</button></div>{adding&&<form className="panel form-stack" onSubmit={async e=>{e.preventDefault();setBusy(true);setError(undefined);try{const p:any=await api("/platform/participants","POST",{name,email});setSelected({id:p.id,name});setAdding(false);setName("");setEmail("");await refresh()}catch(e){setError(e)}finally{setBusy(false)}}}><label>Full name<input required minLength={2} maxLength={150} value={name} onChange={e=>setName(e.target.value)}/></label><label>Email<input type="email" required maxLength={254} value={email} onChange={e=>setEmail(e.target.value)}/></label><p>Existing profiles are reused. People without accounts can register with this email, verify it, and join the certification portal to claim their record.</p><button disabled={busy}>Save participant</button></form>}<div className="learning-filters"><label>Search people<input type="search" value={search} onChange={e=>{setSearch(e.target.value);setPage(1)}} placeholder="Name or email"/></label><label>Certification<select value={programId} onChange={e=>{setProgram(e.target.value);setPage(1)}}><option value="">All programs</option>{programs.data?.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label><label>Membership<select value={kind} onChange={e=>{setKind(e.target.value);setPage(1)}}><option value="All">All participants</option><option value="Club">Club members</option><option value="Independent">Independent participants</option></select></label></div><ErrorBox error={error||q.error||programs.error}/>{q.isPending&&<p>Loading participants…</p>}<div className="learning-grid">{q.data?.items.map((p:any)=><article className="panel learning-card" key={p.id}><span className="badge">{p.clubs.length?"Club member":"Independent participant"}</span><h3>{p.name}</h3><p>{p.email}</p><p>{p.clubs.join(" · ")||"No active club membership"}</p>{p.certificates.map((c:any)=><div className="learning-certificate" key={c.id}><strong>{c.program}</strong><small>{c.certificateId} · {c.batch||"Batch not recorded"}</small><span>{c.expired?"Expired":c.verified?"Platform verified":"Awaiting verification"}</span>{!c.verified&&<button className="secondary" disabled={busy} onClick={async()=>{setBusy(true);try{await api("/platform/participants/certifications/"+c.id+"/verify","POST",{version:c.version});await refresh()}catch(e){setError(e)}finally{setBusy(false)}}}>Verify certificate</button>}</div>)}{!p.certificates.length&&<p>No certifications recorded yet.</p>}<button className="secondary" onClick={()=>setSelected(p)}>Manage certifications</button></article>)}</div>{q.data?.total===0&&<section className="panel"><h3>No participants found</h3><p>Add a participant or adjust your search. Club members with recorded certifications appear here automatically.</p></section>}{q.data&&<div className="context-row"><button className="secondary" disabled={page===1} onClick={()=>setPage(page-1)}>Previous</button><span>{q.data.total} people · Page {page}</span><button className="secondary" disabled={page*30>=q.data.total} onClick={()=>setPage(page+1)}>Next</button></div>}{selected&&<section className="panel spaced"><div className="section-heading"><h2>{selected.name}</h2><button className="secondary" onClick={async()=>{setSelected(undefined);await refresh()}}>Close details</button></div><MemberCertifications key={selected.id} personId={selected.id}/></section>}</>;
+
+export default function CertifiedPeople() {
+  const {me, w} = useWorkspace();
+  const qc = useQueryClient();
+  const [search, setSearch] = useState("");
+  const [programId, setProgramId] = useState("");
+  const [kind, setKind] = useState("All");
+  const [page, setPage] = useState(1);
+  const [selected, setSelected] = useState<{id: string; name: string}>();
+  const [adding, setAdding] = useState(false);
+  const [error, setError] = useState<unknown>();
+  const [busy, setBusy] = useState(false);
+  const canReview = !!w && (!!me?.platformAdmin || nationalPst.includes(w.role));
+  const canIssue = !!me?.platformAdmin || w?.role === "National President";
+  const programs = useQuery<Program[]>({
+    queryKey: ["training-programs", w?.id], queryFn: () => api("/certifications"), enabled: canReview,
+  });
+  const filters = new URLSearchParams({search, kind, page: String(page)});
+  if (programId) filters.set("programId", programId);
+  const participants = useQuery<{items: Participant[]; total: number}>({
+    queryKey: ["certified-people", w?.id, search, programId, kind, page],
+    queryFn: () => api("/platform/participants?" + filters), enabled: canReview,
+  });
+
+  async function addParticipant(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const data = Object.fromEntries(new FormData(e.currentTarget));
+    setBusy(true);
+    setError(undefined);
+    try {
+      const person = await api<{id: string}>("/platform/participants", "POST", data);
+      setSelected({id: person.id, name: String(data.name)});
+      setAdding(false);
+      await qc.invalidateQueries({queryKey: ["certified-people"]});
+    } catch (error) { setError(error); }
+    finally { setBusy(false); }
+  }
+
+  if (!canReview) return <section className="panel">Certification register access is restricted.</section>;
+  return <>
+    <PageHeader title="Certification register" description="Program registrations and certificates for club members and independent participants."/>
+    {me?.platformAdmin && <p><Link to="/app/certifications">Manage certification programs</Link></p>}
+    <div className="section-heading">
+      <h2>Participants</h2>
+      {canIssue && <button onClick={() => setAdding(!adding)}>{adding ? "Close form" : "Add participant"}</button>}
+    </div>
+    {adding && <form className="panel form-stack" onSubmit={addParticipant}>
+      <label>Full name<input name="name" required minLength={2} maxLength={150}/></label>
+      <label>Email<input name="email" type="email" required maxLength={254}/></label>
+      <label>Mobile number<input name="phone" type="tel" required maxLength={32}/></label>
+      <button disabled={busy}>Save participant</button>
+    </form>}
+    {selected && <section className="panel spaced">
+      <div className="section-heading"><h2>{selected.name}</h2>
+        <button className="secondary" onClick={() => {
+          setSelected(undefined);
+          void qc.invalidateQueries({queryKey: ["certified-people"]});
+        }}>Close details</button>
+      </div>
+      <MemberCertifications key={selected.id} personId={selected.id} editable={canIssue}/>
+    </section>}
+    <div className="learning-filters">
+      <label>Search people<input type="search" value={search} placeholder="Name, email or mobile" onChange={e => {setSearch(e.target.value); setPage(1);}}/></label>
+      <label>Program<select value={programId} onChange={e => {setProgramId(e.target.value); setPage(1);}}>
+        <option value="">All programs</option>
+        {programs.data?.map(p => <option key={p.id} value={p.id}>{displayProgram(p.name)}</option>)}
+      </select></label>
+      <label>Membership<select value={kind} onChange={e => {setKind(e.target.value); setPage(1);}}>
+        <option value="All">All participants</option><option value="Club">Club members</option><option value="Independent">Independent participants</option>
+      </select></label>
+    </div>
+    <ErrorBox error={error || participants.error || programs.error}/>
+    {participants.isPending && <p>Loading participants…</p>}
+    <div className="learning-grid">{participants.data?.items.map(p => <article className="panel learning-card" key={p.id}>
+      <span className="badge">{p.clubs.length ? "Club member" : "Independent participant"}</span>
+      <h3>{p.name}</h3><p>{p.email}</p>{p.mobile && <p>{p.mobile}</p>}
+      {!!p.clubs.length && <p>{p.clubs.join(" · ")}</p>}
+      {p.registrations.map(r => <div className="learning-certificate" key={r.program}>
+        <strong>{displayProgram(r.program)}</strong><span>Registered</span><small>{r.name} · {r.email} · {r.phone}</small>
+      </div>)}
+      {p.certificates.map(c => <div className="learning-certificate" key={c.id}>
+        <strong>{displayProgram(c.program)}</strong><small>{c.certificateId}</small>
+        <span>{c.verified ? "Verified" : "Awaiting issuance or verification"}</span>
+      </div>)}
+      <button className="secondary" onClick={() => setSelected(p)}>{canIssue ? "Manage certifications" : "View certifications"}</button>
+    </article>)}</div>
+    {participants.data?.total === 0 && <p>No participants found.</p>}
+    {participants.data && participants.data.total > 30 && <div className="context-row">
+      <button className="secondary" disabled={page === 1} onClick={() => setPage(page - 1)}>Previous</button>
+      <span>{participants.data.total} people · Page {page}</span>
+      <button className="secondary" disabled={page * 30 >= participants.data.total} onClick={() => setPage(page + 1)}>Next</button>
+    </div>}
+  </>;
 }

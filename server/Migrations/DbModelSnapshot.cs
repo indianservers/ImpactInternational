@@ -163,6 +163,9 @@ namespace Clubs.Api.Migrations
                     b.Property<decimal>("Amount")
                         .HasColumnType("numeric");
 
+                    b.Property<decimal?>("AssessedAmount")
+                        .HasColumnType("numeric");
+
                     b.Property<DateOnly>("PaidOn")
                         .HasColumnType("date");
 
@@ -7002,6 +7005,8 @@ namespace Clubs.Api.Migrations
                     b.Property<DateOnly?>("IssuedOn")
                         .HasColumnType("date");
 
+                    b.Property<byte[]>("IssuedPdf").HasColumnType("bytea");
+
                     b.Property<string>("Issuer")
                         .IsRequired()
                         .HasColumnType("text");
@@ -8887,6 +8892,10 @@ namespace Clubs.Api.Migrations
                         },
                         new
                         {
+                            Id = "communications.member-announcements"
+                        },
+                        new
+                        {
                             Id = "communications.view"
                         },
                         new
@@ -9934,6 +9943,24 @@ namespace Clubs.Api.Migrations
                         .IsUnique();
 
                     b.ToTable("TenantSettings");
+                });
+
+            modelBuilder.Entity("Clubs.TrainingRegistration", b =>
+                {
+                    b.Property<Guid>("TenantId").HasColumnType("uuid");
+                    b.Property<Guid>("PersonId").HasColumnType("uuid");
+                    b.Property<Guid>("ProgramId").HasColumnType("uuid");
+                    b.Property<string>("Name").IsRequired().HasColumnType("text");
+                    b.Property<string>("Email").IsRequired().HasColumnType("text");
+                    b.Property<string>("Phone").IsRequired().HasColumnType("text");
+                    b.Property<DateTimeOffset>("RegisteredAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+                    b.HasKey("Id");
+                    b.HasAlternateKey("TenantId", "Id");
+                    b.HasIndex("TenantId", "PersonId", "ProgramId").IsUnique();
+                    b.HasIndex("PersonId");
+                    b.HasIndex("TenantId", "ProgramId");
+                    b.ToTable("TrainingRegistrations");
                 });
 
             modelBuilder.Entity("Clubs.TrainingProgram", b =>
@@ -13056,6 +13083,17 @@ namespace Clubs.Api.Migrations
                         .HasPrincipalKey("TenantId", "Id")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("Clubs.TrainingRegistration", b =>
+                {
+                    b.HasOne("Clubs.Tenant", null).WithMany()
+                        .HasForeignKey("TenantId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+                    b.HasOne("Clubs.Person", null).WithMany()
+                        .HasForeignKey("PersonId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+                    b.HasOne("Clubs.TrainingProgram", null).WithMany()
+                        .HasForeignKey("TenantId", "ProgramId").HasPrincipalKey("TenantId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict).IsRequired();
                 });
 
             modelBuilder.Entity("Clubs.MemberCertification", b =>

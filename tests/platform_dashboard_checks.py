@@ -40,7 +40,9 @@ expectedMembers=int(scalar('SELECT count(DISTINCT "PersonId") FROM "Memberships"
 values={m['id']:m for m in platform['metrics']}
 check('Club KPI reconciles to SQL',values['clubs']['value']==expectedClubs,expectedClubs)
 check('Registered member KPI reconciles to SQL',values['registered']['value']==expectedMembers,expectedMembers)
-check('All ten KPI comparisons explicit',len(values)==10 and all(m['comparison'] and 'previous' in m for m in values.values()))
+expectedFund=int(scalar('''SELECT count(DISTINCT "PersonId") FROM "Memberships" WHERE "BenevolentFund" IS TRUE AND "Status"='Active' AND ("EndsAt" IS NULL OR "EndsAt" > now())'''))
+check('Benevolent Fund KPI reconciles to SQL',values['benevolent-fund']['value']==expectedFund,expectedFund)
+check('All KPI comparisons explicit',len(values)==11 and all(m['comparison'] and 'previous' in m for m in values.values()))
 check('Zero baseline has no fabricated percentage',all(m['deltaPercent'] is None for m in values.values() if m['previous']==0))
 check('Region distribution reconciles',sum(x['clubs'] for x in platform['regions'])==expectedClubs)
 check('District distribution reconciles',sum(x['clubs'] for x in platform['districts'])==expectedClubs)

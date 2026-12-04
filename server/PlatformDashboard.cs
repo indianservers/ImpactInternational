@@ -74,7 +74,7 @@ public static class PlatformDashboard
         var start = Bound(startDate); var end = Bound(endDate.AddDays(1)); var priorStart = Bound(startDate.AddDays(-(endDate.DayNumber - startDate.DayNumber + 1)));
         await using var snapshot = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead);
         var orgs = await (from o in db.Orgs join l in db.Levels on o.LevelId equals l.Id where o.TenantId == w.TenantId select new { o.Id, o.ParentId, o.Name, o.Status, o.Registration, o.Logo, o.CreatedAt, o.Code, o.City, o.Country, o.Website, level = l.Name, l.IsClub }).AsNoTracking().ToListAsync();
-        var members = await db.Memberships.Where(m => m.TenantId == w.TenantId).Select(m => new { m.Id, m.PersonId, m.ClubId, m.Status, m.JoinedAt, m.EndsAt }).ToListAsync();
+        var members = await db.Memberships.Where(m => m.TenantId == w.TenantId).Select(m => new { m.Id, m.PersonId, m.ClubId, m.Status, m.JoinedAt, m.EndsAt, m.BenevolentFund }).ToListAsync();
         var appointments = await db.OfficerAppointments.Where(o => o.TenantId == w.TenantId).Select(o => new { o.Id, o.OrgId, o.PositionId, o.StartsAt, o.EndsAt, o.CreatedAt, o.Status }).ToListAsync();
         var current = await GovernanceService.Current(db).Where(o => o.TenantId == w.TenantId).Select(o => new { o.Id, o.OrgId, o.PositionId, o.GrantRoleId, o.EndsAt }).ToListAsync();
         var assigned = (await CurrentLeadership.AssignedRoles(db, w.TenantId, orgs.Select(o => o.Id))
@@ -103,6 +103,8 @@ public static class PlatformDashboard
         var participated = attendance.Where(c => c.At >= start && activeIds.Contains(c.PersonId!.Value)).Select(c => c.PersonId).Distinct().Count();
         var previousParticipated = attendance.Where(c => c.At < start && activeIds.Contains(c.PersonId!.Value)).Select(c => c.PersonId).Distinct().Count();
         var engagement = Rate(participated, activeIds.Count);
+        var fundMembers = active.Where(m => m.BenevolentFund == true).Select(m => m.PersonId).ToHashSet();
+        var fundJoins = registrants.Where(m => fundMembers.Contains(m.id)).Select(m => m.joined);
         var metrics = new List<Metric>
         {
             new("organizations", "Organizations", organizationCount, tenant.CreatedAt >= start && tenant.CreatedAt < end ? organizationCount : 0, tenant.CreatedAt >= priorStart && tenant.CreatedAt < start ? organizationCount : 0, "Organizations created in each period", "/app/organizations"),
@@ -115,6 +117,7 @@ public static class PlatformDashboard
             new("committees", "Active committees", activeCommittees, InPeriod(committees.Select(c => c.StartsAt)), Previous(committees.Select(c => c.StartsAt)), "Committee terms starting in each period", "/app/committees"),
             new("approvals", "Open approvals", openRequests + openApplications + openOrgApprovals, InPeriod(requests.Select(r => r.CreatedAt)) + InPeriod(applications.Select(r => r.CreatedAt)), Previous(requests.Select(r => r.CreatedAt)) + Previous(applications.Select(r => r.CreatedAt)), "Governance and membership requests created in each period", "/app/governance"),
             new("engagement", "Event engagement", engagement, engagement, Rate(previousParticipated, activeIds.Count), "Unique attending active members / current active members, compared across equal periods", "/app/event-intelligence", true),
+            new("benevolent-fund", "Benevolent Fund (Yes)", fundMembers.Count, InPeriod(fundJoins), Previous(fundJoins), "Active members with a Yes response, compared by first join date", "/app/members?status=Active"),
         };
         var mandatorySlots = (from o in orgs.Where(o => o.Status == "Active") from p in positions where levels.GetValueOrDefault(p.LevelId) == o.level select new { org = o.Id, position = p.Id, role = p.GrantRoleId }).ToList();
         var vacancies = mandatorySlots.Count(slot => !current.Any(c => c.OrgId == slot.org && (c.PositionId == slot.position || slot.role != null && c.GrantRoleId == slot.role))

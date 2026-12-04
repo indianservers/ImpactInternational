@@ -17,6 +17,8 @@ public class MemberCertification : ITenantRecord
     public Guid TenantId { get; set; }
     public Guid PersonId { get; set; }
     public Guid ProgramId { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public byte[]? IssuedPdf { get; set; }
     public Guid? VerifiedBy { get; set; }
     public DateTimeOffset? VerifiedAt { get; set; }
     public string CertificateId { get; set; } = "";
@@ -53,8 +55,16 @@ public partial class Db
 }
 public static class TrainingCertifications
 {
+    public static string[] ProgramAliases(string name) => name switch
+    {
+        "Train the Trainers" => ["Train the Trainers", "Train the Trainer"],
+        "Effective Public Speaking" => ["Effective Public Speaking", "Effetive Public Speaking"],
+        _ => [name]
+    };
+
     public static async Task Apply(Db db, Guid tenant, Guid person, CertificationInput input, MemberCertification row)
     {
+        row.IssuedPdf = null;
         row.VerifiedBy = null; row.VerifiedAt = null;
         Check(input.CertificateId is { Length: > 0 and <= 120 } && input.CertificateId.Trim().Length > 0
             && input.Batch is { Length: <= 120 } && input.Issuer is { Length: <= 200 }
@@ -75,15 +85,23 @@ public static class TrainingCertifications
         var user = await s.Access.User();
         var tenant = await PortalParticipants.Tenant(s.Access);
         var own = await s.Db.Persons.SingleOrDefaultAsync(p => p.UserId == user.Id);
-        if (own != null && (personId == null || personId == own.Id))
+        if (!write && own != null && (personId == null || personId == own.Id))
         {
             Check(await s.Db.PortalParticipants.AnyAsync(p => p.TenantId == tenant && p.PersonId == own.Id)
                 || await s.Db.Memberships.AnyAsync(m => m.PersonId == own.Id && m.TenantId == tenant), "Join the certification portal first.", 403);
             return (tenant, own.Id, null);
         }
-        var w = await s.Access.Workspace(write ? "members.manage" : "members.view");
-        Check(personId != null && (await s.Scoped(w).AnyAsync(m => m.PersonId == personId)
-            || user.PlatformAdmin && await s.Db.PortalParticipants.AnyAsync(p => p.TenantId == w.TenantId && p.PersonId == personId)), "Person is outside your scope.", 404);
+        Check(personId != null, "Certificates are managed by Platform Admin or the National President.", 403);
+        var w = write ? await PortalParticipants.Reviewer(s.Access, true) : await s.Access.Workspace("members.view");
+        var role = await IciPolicy.Role(s.Access, w);
+        if (!write && !user.PlatformAdmin && !IciPolicy.AssociationMemberReaders.Contains(role))
+        {
+            Check(await s.Scoped(w).AnyAsync(m => m.PersonId == personId), "Person is outside your scope.", 404);
+            return (w.TenantId, personId!.Value, w);
+        }
+        Check(w.TenantId == tenant, "Certification unavailable in this workspace.", 404);
+        Check(await s.Db.Memberships.AnyAsync(m => m.TenantId == w.TenantId && m.PersonId == personId)
+            || await s.Db.PortalParticipants.AnyAsync(p => p.TenantId == w.TenantId && p.PersonId == personId), "Person is outside your scope.", 404);
         return (w.TenantId, personId!.Value, w);
     }
     static async Task Audit(MembershipService s, Guid tenant, Assignment? w, string action, Guid id)
@@ -105,7 +123,35 @@ public static class TrainingCertifications
             var today = DateOnly.FromDateTime(DateTime.UtcNow);
             return await (from c in s.Db.MemberCertifications join p in s.Db.TrainingPrograms on c.ProgramId equals p.Id
                 where c.TenantId == tenant && c.PersonId == person orderby c.UpdatedAt descending
-                select new { certification = c, program = p.Name, status = c.ValidUntil != null && c.ValidUntil < today ? "Expired" : "Current", verification = c.VerifiedAt != null ? "Platform verified" : "Self reported" }).ToListAsync();
+                select new { certification = c, program = p.Name, downloadable = c.VerifiedAt != null && c.IssuedPdf != null, status = c.ValidUntil != null && c.ValidUntil < today ? "Expired" : "Current", verification = c.VerifiedAt != null ? "Platform verified" : "Self reported" }).ToListAsync();
+        });
+        api.MapGet("/member-certifications/{id:guid}/download", async (Guid id, MembershipService s, HttpContext context) => {
+            var (tenant, person, _) = await Scope(s, null, false);
+            var pdf = await s.Db.MemberCertifications.Where(c => c.Id == id && c.TenantId == tenant && c.PersonId == person && c.VerifiedAt != null)
+                .Select(c => c.IssuedPdf).SingleOrDefaultAsync();
+            Check(pdf != null, "Certificate download unavailable.", 404);
+            context.Response.Headers.CacheControl = "private, no-store";
+            return Results.File(pdf!, "application/pdf", $"certificate-{id}.pdf");
+        });
+        api.MapPost("/member-certifications/{id:guid}/issue", async (Guid id, MembershipService s, Guid personId, long version, HttpRequest request) => {
+            var (tenant, person, w) = await Scope(s, personId, true);
+            const int limit = 5 * 1024 * 1024;
+            Check(request.HasFormContentType && request.ContentLength is > 0 and <= limit + 65536, "Upload a PDF up to 5 MB.");
+            var file = (await request.ReadFormAsync()).Files.GetFile("file");
+            Check(file != null && file.Length is >= 5 and <= limit, "Upload a PDF up to 5 MB.");
+            using var stream = new MemoryStream();
+            await file!.CopyToAsync(stream);
+            var pdf = stream.ToArray();
+            Check(pdf.AsSpan(0, 5).SequenceEqual("%PDF-"u8), "Upload a valid PDF certificate.");
+            var row = await s.Db.MemberCertifications.SingleOrDefaultAsync(c => c.Id == id && c.TenantId == tenant && c.PersonId == person);
+            Check(row != null, "Certification not found.", 404);
+            Check(row.Version == version, "Certificate changed. Reload and retry.", 409);
+            row.IssuedPdf = pdf;
+            row.VerifiedBy = w!.UserId;
+            row.VerifiedAt = row.UpdatedAt = DateTimeOffset.UtcNow;
+            row.Version++;
+            await Audit(s, tenant, w, "member.certification.issue", id);
+            return Results.NoContent();
         });
         api.MapPost("/member-certifications", async (CertificationInput input, MembershipService s, Guid? personId = null) => await Save(null, input, s, personId));
         api.MapPut("/member-certifications/{id:guid}", async (Guid id, CertificationInput input, MembershipService s, Guid? personId = null) => await Save(id, input, s, personId));

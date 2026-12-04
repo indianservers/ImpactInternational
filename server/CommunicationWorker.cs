@@ -134,6 +134,8 @@ public class CommunicationWorker(
                     foreach (var r in page)
                     {
                         r.QueuedCycle = b.CurrentCycle;
+                        if (b.Channel == "WhatsApp" && r.Exclusion != "")
+                            continue;
                         if (r.UserId == null)
                         {
                             r.Exclusion = "No linked account";

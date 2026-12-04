@@ -19,6 +19,7 @@ public class AnnualDuesPayment
     public Guid MembershipId { get; set; }
     public int CycleYear { get; set; }
     public decimal Amount { get; set; }
+    public decimal? AssessedAmount { get; set; }
     public DateOnly PaidOn { get; set; }
 }
 
@@ -37,13 +38,21 @@ public partial class Db
 }
 
 public record AnnualDuesSettingsInput(int ExpiryMonth, int ExpiryDay, decimal FirstHalfFee, decimal SecondHalfFee, long Version);
-public record AnnualDuesPaymentInput(bool? Paid, DateOnly? PaidOn = null, int? CycleYear = null);
+public record AnnualDuesPaymentInput(bool? Paid, DateOnly? PaidOn = null, int? CycleYear = null, decimal? PresetAmount = null, decimal? ExpectedCollected = null, string? Method = null, string? Reference = null);
+public record DuesQuickAmounts(decimal First, decimal Second);
+public record DuesBulkMember(Guid Id, decimal ExpectedCollected);
+public record DuesBulkPayment(DuesBulkMember[] Members, decimal PresetAmount, DateOnly PaidOn, int CycleYear, string Method, string? Reference = null);
 public record AnnualDuesActivationInput(long Version);
 
 public static class AnnualDues
 {
     private static readonly TimeZoneInfo India = TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata");
     private static readonly string[] CurrentStatuses = ["Active", "Inactive", "Suspended", "Expired"];
+    private const string QuickAmountsKey = "annual-dues.quick-amounts";
+    private static DuesQuickAmounts QuickAmounts(TenantSetting? row) =>
+        row == null ? new(250m, 500m) : GovernanceService.Unpack<DuesQuickAmounts>(row.Value);
+    private static Task<TenantSetting?> QuickAmountsRow(Db db, Guid tenant) =>
+        db.TenantSettings.SingleOrDefaultAsync(s => s.TenantId == tenant && s.Key == QuickAmountsKey);
 
     public static Task<bool> Applies(Db db, Guid tenant) =>
         db.Tenants.AnyAsync(t => t.Id == tenant && t.Name == ImpactSetup.Name);
@@ -102,6 +111,7 @@ public static class AnnualDues
             var end = CycleEnd(settings, today);
             var secondHalf = SecondHalfStarts(end);
             var administrator = (await access.User()).PlatformAdmin;
+            var role = await IciPolicy.Role(access, workspace);
             var earliest = await Members(access, workspace).MinAsync(m => (DateTimeOffset?)m.JoinedAt);
             var firstReportYear = earliest.HasValue
                 ? Math.Max(1901, Math.Min(end.Year - 1, CycleEnd(settings, DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(earliest.Value, India).DateTime)).Year))
@@ -117,8 +127,33 @@ public static class AnnualDues
             {
                 settings.ExpiryMonth, settings.ExpiryDay, settings.FirstHalfFee, settings.SecondHalfFee, settings.Version,
                 expiryDate = end, today, firstReportYear, secondHalfStarts = secondHalf, currentFee = today < secondHalf ? settings.FirstHalfFee : settings.SecondHalfFee,
-                canConfigure = administrator, canWrite = CanWrite(administrator, await IciPolicy.Role(access, workspace)), organizations,
+                canConfigure = administrator, canConfigureQuickAmounts = administrator || role == "National President",
+                quickAmounts = QuickAmounts(await QuickAmountsRow(access.Db, workspace.TenantId)),
+                canWrite = CanWrite(administrator, role) || role == "National Treasurer",
+                canActivate = CanWrite(administrator, role), organizations,
             };
+        });
+
+        api.MapPut("/quick-amounts", async (DuesQuickAmounts input, Access access) =>
+        {
+            var w = await Workspace(access);
+            Check((await access.User()).PlatformAdmin || await IciPolicy.Role(access, w) == "National President",
+                "Only the Platform Admin or National President can change quick payment amounts.", 403);
+            Check(input.First is > 0 and <= 10000000 && input.Second is > 0 and <= 10000000
+                && input.First != input.Second && decimal.Round(input.First, 2) == input.First && decimal.Round(input.Second, 2) == input.Second,
+                "Enter two different positive INR amounts with up to two decimal places.");
+            await using var tx = await access.Mutation(w);
+            var row = await QuickAmountsRow(access.Db, w.TenantId);
+            var before = QuickAmounts(row);
+            if (row == null)
+            {
+                row = new TenantSetting { TenantId = w.TenantId, Key = QuickAmountsKey };
+                access.Db.TenantSettings.Add(row);
+            }
+            row.Value = GovernanceService.Pack(input);
+            await access.Log(w, "annual-dues.quick-amounts", w.TenantId.ToString(), GovernanceService.Pack(new { before, after = input }));
+            await tx.CommitAsync();
+            return Results.NoContent();
         });
 
         api.MapPut("/settings", async (AnnualDuesSettingsInput input, Access access) =>
@@ -171,42 +206,42 @@ public static class AnnualDues
         api.MapPut("/members/{id:guid}/payment", async (Guid id, AnnualDuesPaymentInput input, Access access) =>
         {
             Check(input.Paid.HasValue, "Choose Paid or Unpaid.");
-            var workspace = await Workspace(access);
-            Check(CanWrite((await access.User()).PlatformAdmin, await IciPolicy.Role(access, workspace)), "Payment updates require a president or platform administrator.", 403);
-            await using var transaction = await access.Mutation(workspace);
-            var membership = await Members(access, workspace).SingleOrDefaultAsync(m => m.Id == id);
-            Check(membership != null, "Membership outside your scope.", 404);
+            var w = await Workspace(access);
+            var members = await PaymentMembers(access, w, input.Paid == true);
+            await using var tx = await access.Mutation(w);
+            var member = await members.SingleOrDefaultAsync(m => m.Id == id)
+                ?? throw new ApiError(404, "Membership outside your scope.");
+            await RecordPayment(access, w, member, input, await Settings(access.Db, w.TenantId));
+            await tx.CommitAsync();
+            return Results.NoContent();
+        });
 
-            var settings = await Settings(access.Db, workspace.TenantId);
-            var today = Today;
-            var currentEnd = CycleEnd(settings, today);
-            var end = ReportEnd(settings, currentEnd, input.CycleYear);
-            var start = end.AddYears(-1).AddDays(1);
-            var paidOn = input.PaidOn ?? today;
-            if (input.Paid == true)
-                Check(paidOn >= start && paidOn <= end && paidOn <= today,
-                    "Enter the actual payment date within the selected membership year.");
-            var cutoff = EndsAt(end);
-            Check(membership!.JoinedAt <= cutoff, "This membership did not exist in the selected year.", 409);
-            var statusAtEnd = end == currentEnd ? membership.Status : await access.Db.MembershipHistory
-                .Where(h => h.MembershipId == id && h.EffectiveAt <= cutoff)
-                .OrderByDescending(h => h.EffectiveAt).ThenByDescending(h => h.RecordedAt).ThenByDescending(h => h.Id)
-                .Select(h => h.NewStatus).FirstOrDefaultAsync() ?? membership.Status;
-            var payment = await access.Db.AnnualDuesPayments.FindAsync(id, end.Year);
-            if (input.Paid == true && payment == null)
+        api.MapPost("/bulk-payment", async (DuesBulkPayment input, Access access) =>
+        {
+            Check(input.Members is { Length: > 0 and <= 500 } && input.Members.All(m => m != null && m.Id != Guid.Empty && m.ExpectedCollected >= 0)
+                && input.Members.Select(m => m.Id).Distinct().Count() == input.Members.Length, "Select 1 to 500 different memberships.");
+            Check(input.PresetAmount > 0, "Choose a payment shortcut.");
+            var w = await Workspace(access);
+            var members = await PaymentMembers(access, w, true);
+            var ids = input.Members.Select(m => m.Id).ToArray();
+            await using var tx = await access.Mutation(w);
+            var scoped = await members.Where(m => ids.Contains(m.Id)).ToDictionaryAsync(m => m.Id);
+            Check(scoped.Count == ids.Length, "One or more memberships are outside your scope.", 404);
+            var settings = await Settings(access.Db, w.TenantId);
+            foreach (var selected in input.Members)
             {
-                Check(CurrentStatuses.Contains(statusAtEnd), "Membership was closed in the selected year.", 409);
-                var amount = paidOn < SecondHalfStarts(end) ? settings.FirstHalfFee : settings.SecondHalfFee;
-                access.Db.AnnualDuesPayments.Add(new AnnualDuesPayment { MembershipId = id, CycleYear = end.Year, Amount = amount, PaidOn = paidOn });
-                await access.Log(workspace, "annual-dues.paid", id.ToString(), $"{paidOn:yyyy-MM-dd} · INR {amount}");
+                var member = scoped[selected.Id];
+                try
+                {
+                    await RecordPayment(access, w, member,
+                        new(true, input.PaidOn, input.CycleYear, input.PresetAmount, selected.ExpectedCollected, input.Method, input.Reference), settings);
+                }
+                catch (ApiError error)
+                {
+                    throw new ApiError(error.Status, $"No payments were saved. {member.Number}: {error.Message}");
+                }
             }
-            if (input.Paid == false && payment != null)
-            {
-                access.Db.AnnualDuesPayments.Remove(payment);
-                await access.Log(workspace, "annual-dues.unpaid", id.ToString(), $"{payment.PaidOn:yyyy-MM-dd} · INR {payment.Amount}");
-            }
-            await access.Db.SaveChangesAsync();
-            await transaction.CommitAsync();
+            await tx.CommitAsync();
             return Results.NoContent();
         });
 
@@ -238,6 +273,74 @@ public static class AnnualDues
             await transaction.CommitAsync();
             return Results.NoContent();
         });
+    }
+
+    private static async Task<IQueryable<Membership>> PaymentMembers(Access access, Assignment w, bool recording)
+    {
+        var role = await IciPolicy.Role(access, w);
+        var platform = (await access.User()).PlatformAdmin;
+        Check(CanWrite(platform, role) || role == "National Treasurer" && recording,
+            "You do not have permission for this payment action.", 403);
+        var members = Members(access, w);
+        return role == "National Treasurer" && !platform
+            ? members.Where(m => access.Tree(w.TenantId, w.OrgId).Any(o => o.Id == m.ClubId))
+            : members;
+    }
+
+    private static async Task RecordPayment(Access access, Assignment workspace, Membership membership, AnnualDuesPaymentInput input, AnnualDuesSettings settings)
+    {
+        var id = membership.Id;
+        var today = Today;
+        var currentEnd = CycleEnd(settings, today);
+        var end = ReportEnd(settings, currentEnd, input.CycleYear);
+        var start = end.AddYears(-1).AddDays(1);
+        var paidOn = input.PaidOn ?? today;
+        if (input.Paid == true)
+            Check(paidOn >= start && paidOn <= end && paidOn <= today,
+                "Enter the actual payment date within the selected membership year.");
+        var cutoff = EndsAt(end);
+        Check(membership.JoinedAt <= cutoff, "This membership did not exist in the selected year.", 409);
+        var statusAtEnd = end == currentEnd ? membership.Status : await access.Db.MembershipHistory
+            .Where(h => h.MembershipId == id && h.EffectiveAt <= cutoff)
+            .OrderByDescending(h => h.EffectiveAt).ThenByDescending(h => h.RecordedAt).ThenByDescending(h => h.Id)
+            .Select(h => h.NewStatus).FirstOrDefaultAsync() ?? membership.Status;
+        var payment = await access.Db.AnnualDuesPayments.FindAsync(id, end.Year);
+        if (input.Paid == true && input.PresetAmount is decimal preset)
+        {
+            Check(input.Method is "Cash" or "UPI" or "Bank transfer" or "Cheque" or "Other"
+                && (input.Reference?.Length ?? 0) <= 160, "Choose a payment method and enter a reference of up to 160 characters.");
+            var quick = QuickAmounts(await QuickAmountsRow(access.Db, workspace.TenantId));
+            Check(preset == quick.First || preset == quick.Second, "Payment shortcuts changed. Refresh and try again.", 409);
+            Check(CurrentStatuses.Contains(statusAtEnd), "Membership was closed in the selected year.", 409);
+            var collected = payment?.Amount ?? 0;
+            Check(input.ExpectedCollected == collected, "A payment was already recorded or the balance changed. Refresh before retrying.", 409);
+            var assessed = payment == null
+                ? (paidOn < SecondHalfStarts(end) ? settings.FirstHalfFee : settings.SecondHalfFee)
+                : payment.AssessedAmount ?? collected;
+            Check(preset <= assessed - collected, $"This payment exceeds the remaining balance of INR {assessed - collected:0.00}.", 409);
+            if (payment == null)
+            {
+                payment = new AnnualDuesPayment { MembershipId = id, CycleYear = end.Year, AssessedAmount = assessed };
+                access.Db.AnnualDuesPayments.Add(payment);
+            }
+            payment.Amount = collected + preset;
+            payment.PaidOn = paidOn;
+            await access.Log(workspace, "annual-dues.payment.recorded", id.ToString(),
+                GovernanceService.Pack(new { paidOn, cycleYear = end.Year, amount = preset, collected = payment.Amount, assessed,
+                    method = input.Method, reference = input.Reference?.Trim() }));
+        }
+        else if (input.Paid == true && payment == null)
+        {
+            Check(CurrentStatuses.Contains(statusAtEnd), "Membership was closed in the selected year.", 409);
+            var amount = paidOn < SecondHalfStarts(end) ? settings.FirstHalfFee : settings.SecondHalfFee;
+            access.Db.AnnualDuesPayments.Add(new AnnualDuesPayment { MembershipId = id, CycleYear = end.Year, Amount = amount, PaidOn = paidOn });
+            await access.Log(workspace, "annual-dues.paid", id.ToString(), $"{paidOn:yyyy-MM-dd} · INR {amount}");
+        }
+        if (input.Paid == false && payment != null)
+        {
+            access.Db.AnnualDuesPayments.Remove(payment);
+            await access.Log(workspace, "annual-dues.unpaid", id.ToString(), $"{payment.PaidOn:yyyy-MM-dd} · INR {payment.Amount}");
+        }
     }
 
     private static DateOnly ReportEnd(AnnualDuesSettings settings, DateOnly currentEnd, int? year)
@@ -291,12 +394,14 @@ public static class AnnualDues
                    {
                        member.Id, member.Number, member.ClubId, club = member.Club.Name, regionId = member.Club.ParentId,
                        name = member.Person.DisplayName, membershipStatus = statusAtEnd, member.Version,
-                       member.EndsAt, paid = payment != null, amount = payment == null ? 0 : payment.Amount,
+                       member.EndsAt, paid = payment != null && (payment.AssessedAmount == null || payment.Amount >= payment.AssessedAmount),
+                       amount = payment == null ? 0 : payment.Amount,
+                       outstanding = payment == null ? pendingFee : payment.AssessedAmount == null ? 0 : payment.AssessedAmount.Value - payment.Amount,
                        paidOn = payment == null ? (DateOnly?)null : payment.PaidOn,
                    };
         var totals = await rows.GroupBy(_ => 1).Select(g => new
         {
-            paid = g.Count(x => x.paid), unpaid = g.Count(x => !x.paid), collected = g.Sum(x => x.amount),
+            paid = g.Count(x => x.paid), unpaid = g.Count(x => !x.paid), collected = g.Sum(x => x.amount), outstanding = g.Sum(x => x.outstanding),
         }).SingleOrDefaultAsync();
         if (view is "club" or "region")
         {
@@ -304,13 +409,13 @@ public static class AnnualDues
             var term = string.IsNullOrWhiteSpace(search) ? null : "%" + search.Trim() + "%";
             var aggregates = rows.GroupBy(row => byRegion ? row.regionId : (Guid?)row.ClubId)
                 .Select(g => new { id = g.Key, members = g.Count(), paid = g.Count(x => x.paid),
-                    unpaid = g.Count(x => !x.paid), collected = g.Sum(x => x.amount) });
+                    unpaid = g.Count(x => !x.paid), collected = g.Sum(x => x.amount), outstanding = g.Sum(x => x.outstanding) });
             var grouped = from aggregate in aggregates
                           join organization in db.Orgs.Where(o => o.TenantId == workspace.TenantId) on aggregate.id equals (Guid?)organization.Id into organizations
                           from organization in organizations.DefaultIfEmpty()
                           select new
                           {
-                              aggregate.id, aggregate.members, aggregate.paid, aggregate.unpaid, aggregate.collected,
+                              aggregate.id, aggregate.members, aggregate.paid, aggregate.unpaid, aggregate.collected, aggregate.outstanding,
                               name = organization == null ? "Unassigned region" : organization.Name,
                           };
             if (term != null) grouped = grouped.Where(g => EF.Functions.ILike(g.name, term));
@@ -323,12 +428,12 @@ public static class AnnualDues
                 return BulkImportEndpoints.Csv(["Year ending", byRegion ? "Region" : "Club", "Members", "Paid", "Unpaid", "Collected (INR)", "Estimated pending (INR)"],
                     exported.Select(g => new[] { end.ToString("yyyy-MM-dd"), g.name, g.members.ToString(), g.paid.ToString(),
                         g.unpaid.ToString(), g.collected.ToString("0.00", CultureInfo.InvariantCulture),
-                        (g.unpaid * pendingFee).ToString("0.00", CultureInfo.InvariantCulture) }),
+                        g.outstanding.ToString("0.00", CultureInfo.InvariantCulture) }),
                     $"dues-{view}-{end.Year}.csv");
             }
             return Results.Ok(new
             {
-                cycleYear = end.Year, cycleStart = end.AddYears(-1).AddDays(1), cycleEnd = end, historical, pendingFee, totals,
+                cycleYear = end.Year, cycleStart = end.AddYears(-1).AddDays(1), cycleEnd = end, secondHalfStarts = SecondHalfStarts(end), historical, pendingFee, totals,
                 total = await grouped.CountAsync(), page,
                 groups = await orderedGroups.Skip((page - 1) * 50).Take(50).ToListAsync(),
             });
@@ -345,12 +450,12 @@ public static class AnnualDues
             var exported = await ordered.ToListAsync();
             return BulkImportEndpoints.Csv(["Year ending", "Membership ID", "Member", "Club", "Membership status", "Payment status", "Paid on", "Collected (INR)", "Estimated pending (INR)"],
                 exported.Select(r => new[] { end.ToString("yyyy-MM-dd"), r.Number, r.name, r.club, r.membershipStatus,
-                    r.paid ? "Paid" : "Unpaid", r.paidOn?.ToString("yyyy-MM-dd") ?? "", r.amount.ToString("0.00", CultureInfo.InvariantCulture), (r.paid ? 0 : pendingFee).ToString("0.00", CultureInfo.InvariantCulture) }),
+                    r.paid ? "Paid" : r.amount > 0 ? "Partially paid" : "Unpaid", r.paidOn?.ToString("yyyy-MM-dd") ?? "", r.amount.ToString("0.00", CultureInfo.InvariantCulture), r.outstanding.ToString("0.00", CultureInfo.InvariantCulture) }),
                 $"dues-{end.Year}-{status ?? "all"}.csv");
         }
         return Results.Ok(new
         {
-            cycleYear = end.Year, cycleStart = end.AddYears(-1).AddDays(1), cycleEnd = end, historical, pendingFee,
+            cycleYear = end.Year, cycleStart = end.AddYears(-1).AddDays(1), cycleEnd = end, secondHalfStarts = SecondHalfStarts(end), historical, pendingFee,
             totals, total = await rows.CountAsync(), page,
             items = await ordered.Skip((page - 1) * 50).Take(50).ToListAsync(),
         });

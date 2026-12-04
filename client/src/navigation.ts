@@ -56,10 +56,10 @@ const featureSections = [
   { id: "cards", label: "ID cards", icon: CreditCard, tabs: [tab("Member ID cards", "/id-cards", "cards.issue", "cards.design", "cards.bulk"), tab("Bulk downloads", "/id-cards/bulk", "cards.bulk"), tab("My digital ID", "/my-id")] },
   { id: "intelligence", label: "Intelligence", icon: ChartNoAxesCombined, tabs: [tab("Intelligence", "/intelligence", "intelligence.assistant")] },
   { id: "administration", label: "Administration", icon: Settings, tabs: [
-    tab("Roles & access", "/administration", "roles.view"), tab("Audit trail", "/audit", "audit.view"), tab("Impact settings", "/settings", "settings.view"), tab("Certifications", "/certifications", "settings.manage"), tab("Certified people", "/certified-people", "settings.manage"),
+    tab("Roles & access", "/administration", "roles.view"), tab("Audit trail", "/audit", "audit.view"), tab("Impact settings", "/settings", "settings.view"), tab("Certification programs", "/certifications", "settings.manage"), tab("Certification register", "/certified-people"),
   ] },
   { id: "community", label: "My Impact community", icon: UserRound, tabs: [
-    tab("Role workspace", "/ici", "ici.view"), tab("My membership", "/my-membership"), tab("My club members", "/my-club-members"), tab("Member documents", "/member-documents"), tab("My certifications", "/my-certifications"), tab("Join a club", "/apply"), tab("Profile & security", "/profile"),
+    tab("Role workspace", "/ici", "ici.view"), tab("My membership", "/my-membership"), tab("My club members", "/my-club-members"), tab("Member documents", "/member-documents"), tab("Certifications", "/my-certifications"), tab("Join a club", "/apply"), tab("Profile & security", "/profile"),
   ] },
 ];
 

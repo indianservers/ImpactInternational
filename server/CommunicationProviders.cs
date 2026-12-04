@@ -270,6 +270,7 @@ public static partial class CommunicationEndpoints
         );
         MapConversations(api);
         MapBroadcasts(api);
+        WhatsAppComposer.Map(api);
         MapFiles(api);
         MapWebhooks(api);
         api.MapGet(

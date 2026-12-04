@@ -324,7 +324,7 @@ export default function Finance() {
           <Route index element={generalFinance || w?.permissions.includes("finance.dues.reports") ? <FinanceOverview /> : <MemberFinance />} />
           <Route path="dues-reports" element={annualDues ? <AnnualDuesPage /> : <DuesReports />} />
           {annualDues && <Route path="dues-plans" element={<AnnualDuesPage initialSettings />} />}
-          <Route path="dues" element={annualDues ? <AnnualDuesPage key={location.search} initialView={new URLSearchParams(location.search).get("section") === "Club Dues" ? "club" : "region"} /> : <DuesReports management />} />
+          <Route path="dues" element={annualDues ? <AnnualDuesPage key={location.search} initialView={new URLSearchParams(location.search).get("section") === "Club Dues" ? "club" : "member"} /> : <DuesReports management />} />
           <Route path="club-collections" element={annualDues ? <AnnualDuesPage /> : <DuesReports collecting />} />
           <Route path="member" element={<MemberFinance />} />
           <Route path="invoices/:id" element={<Invoice />} />

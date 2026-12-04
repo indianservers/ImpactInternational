@@ -23,7 +23,10 @@ public record AudienceRule(
     AudienceRule[]? All = null,
     AudienceRule[]? Any = null,
     Guid[]? PersonIds = null,
-    Guid[]? UnitIds = null
+    Guid[]? UnitIds = null,
+    Guid[]? ExceptPersonIds = null,
+    string Search = "",
+    string Designation = ""
 );
 
 public record BroadcastReference(Guid Id, long Version, string Hash);
@@ -298,11 +301,12 @@ public class CommunicationService(
         var org = rule.OrgId ?? w.OrgId;
         await Scope(w, org);
         Check(
-            new[] { "Active", "Expired", "Suspended", "Resigned", "All" }.Contains(rule.Status),
+            new[] { "Active", "Inactive", "Expired", "Suspended", "Resigned", "All" }.Contains(rule.Status),
             "Invalid membership status."
         );
         var m = Db.Memberships.Where(x =>
-            x.TenantId == w.TenantId && A.Tree(w.TenantId, org).Select(o => o.Id).Contains(x.ClubId)
+            x.TenantId == w.TenantId && x.Club.Status == "Active" && A.VisibleIds(w).Contains(x.ClubId)
+            && A.Tree(w.TenantId, org).Select(o => o.Id).Contains(x.ClubId)
         );
         if (rule.UnitIds is { } unitIds)
         {
@@ -325,6 +329,26 @@ public class CommunicationService(
         Check(rule.PersonIds == null || rule.PersonIds.Length <= 500, "Select at most 500 individual members.");
         if (rule.PersonIds != null)
             m = m.Where(x => rule.PersonIds.Contains(x.PersonId));
+        Check((rule.ExceptPersonIds?.Length ?? 0) <= 500, "Select at most 500 individual exclusions.");
+        Check(rule.Search.Length <= 100 && rule.Designation.Length <= 100, "Search or designation is too long.");
+        if (rule.Search != "")
+        {
+            var name = IntelligenceSearch.Pattern(rule.Search);
+            var digits = new string(rule.Search.Where(char.IsDigit).ToArray());
+            m = m.Where(x => EF.Functions.ILike(x.Person.DisplayName, name, "\\")
+                || EF.Functions.ILike(x.Number, name, "\\")
+                || digits.Length >= 4 && Db.PersonContacts.Any(c => c.PersonId == x.PersonId && c.Kind == "Phone"
+                    && c.NormalizedValue.Contains(digits)));
+        }
+        if (rule.Designation != "")
+            m = m.Where(member => ((from assignment in Db.Assignments
+                                      join role in Db.Roles on assignment.RoleId equals role.Id
+                                      where assignment.UserId == member.Person.UserId && assignment.TenantId == w.TenantId
+                                          && assignment.OrgId == member.ClubId && role.Name != "Club Member"
+                                          && (assignment.MembershipId == null || assignment.MembershipId == member.Id)
+                                      orderby role.Name
+                                      select role.Name).FirstOrDefault()
+                ?? (member.Person.Designation == "" ? "Member" : member.Person.Designation)) == rule.Designation);
         if (rule.Status != "All")
             m = m.Where(x => x.Status == rule.Status);
         if (rule.Status == "Active")
@@ -417,6 +441,7 @@ public class CommunicationService(
             }
             ids = ids.Intersect(union!);
         }
+        if (rule.ExceptPersonIds != null) ids = ids.Where(id => !rule.ExceptPersonIds.Contains(id));
         return ids;
     }
 
@@ -424,7 +449,7 @@ public class CommunicationService(
     {
         try
         {
-            Check(json.Length <= 16000, "Audience is too large.");
+            Check(json.Length <= 45000, "Audience is too large.");
             var rule =
                 JsonSerializer.Deserialize<AudienceRule>(json, GovernanceService.Json) ?? new();
             var count = 0;
@@ -460,6 +485,12 @@ public class CommunicationService(
     public async Task Freeze(CommunicationBroadcast b, Assignment w)
     {
         var ids = await Audience(Within(w, b.OrgId), Parse(b.Rules));
+        var whatsapp = b.Channel == "WhatsApp"
+            ? WhatsAppComposer.Deduplicate(await WhatsAppComposer.Recipients(this, w, b.OrgId, ids, b.Purpose))
+                .ToDictionary(r => r.Id)
+            : null;
+        if (whatsapp != null)
+            Check(whatsapp.Values.Any(r => r.Reason == ""), "No eligible WhatsApp destinations remain.", 409);
         Guid? cursor = null;
         while (true)
         {
@@ -493,6 +524,7 @@ public class CommunicationService(
                 page.Select(p =>
                 {
                     var m = affiliations.First(x => x.PersonId == p.Id);
+                    var approved = whatsapp?.GetValueOrDefault(p.Id);
                     return new
                     {
                         Id = Guid.NewGuid(),
@@ -501,10 +533,10 @@ public class CommunicationService(
                         PersonId = p.Id,
                         UserId = p.UserId,
                         Name = p.DisplayName,
-                        Club = m.Club,
-                        MemberNumber = m.Number,
+                        Club = approved?.Club ?? m.Club,
+                        MemberNumber = approved?.Number ?? m.Number,
                         QueuedCycle = 0,
-                        Exclusion = "",
+                        Exclusion = approved?.Reason ?? "",
                         SeenAt = (DateTimeOffset?)null,
                         AcknowledgedAt = (DateTimeOffset?)null,
                     };
@@ -557,6 +589,16 @@ public class CommunicationService(
             .Replace("{{rsvp_link}}", ev == null ? "" : "/app/events/" + ev.Id);
     }
 
+    internal static string WhatsAppNumber(string value)
+    {
+        value = value.Trim();
+        if (value.Length == 10 && value[0] is >= '6' and <= '9' && value.All(char.IsAsciiDigit))
+            return "+91" + value;
+        if (value.Length == 12 && value.StartsWith("91", StringComparison.Ordinal) && value.All(char.IsAsciiDigit))
+            return "+" + value;
+        return value;
+    }
+
     public async Task<(bool Allowed, string Address, string Reason)> Contact(
         Guid tenant,
         Guid? user,
@@ -581,9 +623,10 @@ public class CommunicationService(
                     c.PersonId == (p == null ? Guid.Empty : p.Id) && c.Kind == "Phone" && c.Verified
                 )
                 .OrderBy(c => c.Id)
-                .Select(c => c.NormalizedValue)
+                .Select(c => channel == "WhatsApp" && c.Value.StartsWith("+") ? c.Value : c.NormalizedValue)
                 .FirstOrDefaultAsync()
                 ?? "";
+        if (channel == "WhatsApp") address = WhatsAppNumber(address);
         var suppressed = await Db.CommunicationSuppressions.AnyAsync(s =>
             s.TenantId == tenant && s.Channel == channel && s.AddressHash == Hash(address.ToLowerInvariant()));
         var reason = ContactExclusion(u.Verified, p?.Privacy.TransactionalEmail, p?.Privacy.Marketing,
@@ -591,7 +634,7 @@ public class CommunicationService(
         return (reason.Length == 0, address, reason);
     }
 
-    private static string ContactExclusion(
+    internal static string ContactExclusion(
         bool verified, bool? transactionalEmail, bool? marketing, CommunicationPreference? pref,
         string channel, string purpose, string address, bool suppressed)
     {
@@ -641,12 +684,13 @@ public class CommunicationService(
                     Address = channel == "Email" ? user.Email :
                         channel == "InApp" ? "" :
                         Db.PersonContacts.Where(c => c.PersonId == person.Id && c.Kind == "Phone" && c.Verified)
-                            .OrderBy(c => c.Id).Select(c => c.NormalizedValue).FirstOrDefault() ?? "",
+                            .OrderBy(c => c.Id).Select(c => channel == "WhatsApp" && c.Value.StartsWith("+") ? c.Value : c.NormalizedValue).FirstOrDefault() ?? "",
                     Preference = preference,
                 }).AsNoTracking().Take(500).ToListAsync();
             if (rows.Count == 0) break;
             cursor = rows[^1].Id;
-            string Address(string? address, Guid? userId) => channel == "InApp" ? userId?.ToString() ?? "" : address ?? "";
+            string Address(string? address, Guid? userId) => channel == "InApp" ? userId?.ToString() ?? ""
+                : channel == "WhatsApp" ? WhatsAppNumber(address ?? "") : address ?? "";
             var hashes = rows.Select(row => Hash(Address(row.Address, row.UserId).ToLowerInvariant())).Distinct().ToArray();
             var suppressed = (await Db.CommunicationSuppressions
                 .Where(s => s.TenantId == tenant && s.Channel == channel && hashes.Contains(s.AddressHash))

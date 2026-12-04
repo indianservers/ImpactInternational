@@ -1,3 +1,4 @@
+import WhatsAppComposer from "./WhatsAppComposer";
 import CommunicationMembers, {CommunicationScopeBanner} from "./CommunicationMembers";
 import { DirectForm } from "./DirectWhatsApp";
 import { CampaignWizard } from "./CommunicationCampaigns";
@@ -17,6 +18,10 @@ export function useLive(id?:string){const qc=useQueryClient(),[connected,setConn
 const sections=[['Inbox','All Inbox',Inbox,'communications.view'],['Mine','My conversations',MessageCircle,'communications.view'],['Team','Team inbox',Users,'communications.inbox'],['WhatsApp','WhatsApp',MessageCircle,'communications.inbox'],['Email','Email',Mail,'communications.inbox'],['SMS','SMS',Smartphone,'communications.inbox'],['Campaigns','Campaigns',Send,'communications.manage'],['Announcements','Announcements',Megaphone,'communications.view'],['Members','Send to my members',Users,'communications.send'],['Schedules','Scheduled messages',CalendarClock,'communications.manage'],['Templates','Templates',FileText,'communications.manage'],['Audiences','Audiences',Users,'communications.manage'],['Automations','Automation rules',Workflow,'communications.manage'],['Delivery','Delivery tracking',Activity,'communications.reports'],['Analytics','Reports',BarChart3,'communications.reports'],['Settings','Settings',Settings,'communications.view']] as const;
 export default function Communications(){const {w}=useWorkspace();return w?.permissions.includes("communications.manage")?<AdminCommunications key={w.id}/>:<ErrorBox error={new Error("Communication Center requires communication management access.")}/> }
 function AdminCommunications() {
+  const location = useLocation();
+  return location.pathname.split("/")[3]?.toLowerCase() === "compose" ? <WhatsAppComposer/> : <CommunicationsWorkspace/>;
+}
+function CommunicationsWorkspace() {
   const { w } = useWorkspace();
   const location = useLocation();
   const navigate = useNavigate();
@@ -44,7 +49,8 @@ function AdminCommunications() {
     </PageHeader>
     <CommunicationScopeBanner/>
     {(section === "Home" || inbox) && <div className="comm-start">
-      <button type="button" onClick={() => setCompose("member")}><Send size={16}/>Send a message</button>
+      <Link className="button" to={communicationRoot + "/Compose"}><Send size={16}/>Compose WhatsApp</Link>
+      <button type="button" className="secondary" onClick={() => setCompose("member")}>Other message channels</button>
       {section === "Home" && <>
         <button type="button" className="secondary" onClick={() => setCompose("campaign")}><Plus size={16}/>Create campaign</button>
         <button type="button" className="secondary" onClick={() => setCompose("announcement")}><Megaphone size={16}/>Post announcement</button>

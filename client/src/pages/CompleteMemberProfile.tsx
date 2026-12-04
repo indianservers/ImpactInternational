@@ -1,7 +1,6 @@
 import { MemberHierarchyDiagram } from "../HierarchyExplorer";
 import {MemberParticipationHistory} from '../ParticipationManager';
 import { BusinessProfileCard } from "../BusinessProfile";
-import {MemberCertifications} from "./Certifications";
 import {useQuery} from '@tanstack/react-query';
 import {Link} from 'react-router-dom';
 import {api} from '../api';
@@ -26,7 +25,6 @@ export default function CompleteMemberProfile({membershipId,data,directory=false
  return <div className="complete-member-profile" role="region" aria-label="Complete member profile">
   <header className="cmp-identity">{membershipId&&<MemberAvatar id={membershipId} name={p.name} photo={p.hasPhoto} directory={directory} size="xl"/>}<div><span>IMPACT INTERNATIONAL · COMPLETE PROFILE</span><h2>{p.name}</h2><p>{m?.number||p.reference} {m?.club?' · '+m.club:''}</p></div>{m?.status&&<b>{m.status}</b>}</header>
   <p className="cmp-notice">Only information returned by your authorized workspace is shown. Missing and restricted fields are not inferred.</p>
-  {!directory&&<MemberCertifications personId={p.id} editable={!!w?.permissions.includes("members.manage")}/>}
   <Section title="Personal information"><Fields items={[
    ['Full legal name',p.legalName],['Display name',p.displayName||p.name],['Person reference',p.reference],['Date of birth',p.birthDate],['Gender',p.gender],['Marital status',p.maritalStatus],['Spouse name',p.spouseName],['Marriage anniversary',p.anniversary],['Languages',p.languages],['Education level',p.educationLevel],['Qualification',p.qualification],['Institution',p.institution],['Employment status',p.employmentStatus],['Additional information',p.additionalInformation]
   ]}/></Section>
