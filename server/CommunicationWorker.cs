@@ -132,7 +132,9 @@ public class CommunicationWorker(
                             : await s.Db.CommunicationTemplates.SingleAsync(t =>
                                 t.Id == b.TemplateId
                             );
-                    if (template != null && template.Version != b.TemplateVersion)
+                    if (template != null && template.Version != b.TemplateVersion
+                        || b.ApprovalRequestId == null && (template == null || template.Category != "Utility"
+                            || template.ProviderStatus != "APPROVED" || !template.Active))
                     {
                         b.Status = "Failed";
                         b.Version++;

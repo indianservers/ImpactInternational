@@ -689,8 +689,11 @@ public static partial class CommunicationEndpoints
                     if (status == "APPROVED") approved++;
                     if (!compatible) unsupported++;
                     if (existing != null && existing.Body == normalizedBody &&
-                        existing.ProviderStatus == status && existing.Category == category && existing.Active == compatible && existing.UsesNamedParameters == usesNamedParameters && existing.UsesImageHeader == usesImageHeader)
+                        existing.ProviderStatus == status && existing.Active == compatible && existing.UsesNamedParameters == usesNamedParameters && existing.UsesImageHeader == usesImageHeader)
+                    {
+                        existing.Category = category;
                         continue;
+                    }
                     if (existing == null)
                     {
                         existing = new()
