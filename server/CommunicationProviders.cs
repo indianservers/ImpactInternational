@@ -292,6 +292,7 @@ public static partial class CommunicationEndpoints
         MapConversations(api);
         MapBroadcasts(api);
         WhatsAppComposer.Map(api);
+        WhatsAppConsent.Map(api);
         MapFiles(api);
         MapWebhooks(api);
         api.MapGet(
@@ -750,13 +751,28 @@ public static partial class CommunicationEndpoints
                         && r.QuietEnd is >= 0 and <= 23,
                     "Invalid preference."
                 );
+                await using var transaction = r.Channel == "WhatsApp" ? await s.Db.Database.BeginTransactionAsync() : null;
+                if (transaction != null)
+                    await s.Db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtext({WhatsAppConsent.LockKey(u.Id)}))");
                 var p = await s.Db.CommunicationPreferences.SingleOrDefaultAsync(p =>
                     p.UserId == u.Id && p.Channel == r.Channel
                 );
+                var renewConsent = r.Channel == "WhatsApp" && r.Transactional && (p == null || !p.Transactional);
                 if (p == null)
                 {
                     p = new() { UserId = u.Id, Channel = r.Channel };
                     s.Db.CommunicationPreferences.Add(p);
+                }
+                if (renewConsent)
+                {
+                    var phones = await s.Db.PersonContacts.Where(c => c.Kind == "Phone" && s.Db.Persons.Any(person =>
+                            person.Id == c.PersonId && person.UserId == u.Id))
+                        .OrderByDescending(c => c.Verified).ThenBy(c => c.Id)
+                        .Select(c => c.Value.StartsWith("+") ? c.Value : c.NormalizedValue).ToArrayAsync();
+                    var number = CommunicationService.MemberWhatsAppAddress(phones);
+                    if (number == "") number = CommunicationService.MemberWhatsAppAddress([u.Phone]);
+                    p.WhatsAppConsentPhoneHash = number == "" ? null : Hash(number);
+                    p.WhatsAppConsentTenantId = s.A.BoundTenant ?? p.WhatsAppConsentTenantId;
                 }
                 p.Transactional = r.Transactional;
                 p.Promotional = r.Promotional;
@@ -767,6 +783,7 @@ public static partial class CommunicationEndpoints
                 p.QuietEnd = r.QuietEnd;
                 p.UpdatedAt = DateTimeOffset.UtcNow;
                 await s.Db.SaveChangesAsync();
+                if (transaction != null) await transaction.CommitAsync();
                 return p;
             }
         );

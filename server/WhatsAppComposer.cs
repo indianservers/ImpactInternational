@@ -157,7 +157,7 @@ internal static class WhatsAppComposer
                     : address == "" ? "Missing or invalid number"
                     : r.UserId == null ? "No linked account"
                     : CommunicationService.ContactExclusion(r.Verified, null, r.Marketing, r.Preference,
-                        "WhatsApp", purpose, address, suppressed.Contains(Hash(address.ToLowerInvariant())));
+                        "WhatsApp", purpose, address, suppressed.Contains(Hash(address.ToLowerInvariant())), w.TenantId);
                 result.Add(new(r.Id, r.MembershipId, r.Name, r.Number, r.ClubId, club.name,
                     region.level == "Region" ? region.id : null, region.level == "Region" ? region.name : "",
                     r.LeadershipRole ?? (string.IsNullOrWhiteSpace(r.Designation) ? "Member" : r.Designation), r.Status, r.Photo, phone, address, reason));

@@ -1554,6 +1554,9 @@ namespace Clubs.Api.Migrations
                     b.Property<Guid>("UserId")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("WhatsAppConsentPhoneHash").HasColumnType("text");
+                    b.Property<Guid?>("WhatsAppConsentTenantId").HasColumnType("uuid");
+
                     b.HasKey("Id");
 
                     b.HasIndex("UserId", "Channel")

@@ -67,6 +67,7 @@ export default function Auth({ mode }: {
                         : "/auth/complete", "POST", {
                     ...data,
                     agreed: data.agreed === "on",
+                    whatsAppOptIn: data.whatsAppOptIn === "on",
                     token: new URLSearchParams(location.search).get("token"),
                     phone: String(data.countryCode || "") + String(data.phone || ""),
                 });
@@ -158,6 +159,10 @@ export default function Auth({ mode }: {
               </label>
               <label className="checkbox">
                 <input name="agreed" type="checkbox" required/>{t("I agree to the development terms and privacy notice below.")}</label>
+              <label className="checkbox">
+                <input name="whatsAppOptIn" type="checkbox"/>
+                I agree to receive membership and service updates from Impact International on WhatsApp at the mobile number above. I can turn these messages off in Communication Settings.
+              </label>
               <details>
                 <summary>{t("Terms & privacy notice")}</summary>
                 <p>{t("This Impact International test service stores your profile and security activity to provide organizational access. Do not submit sensitive production data. Contact your Impact administrator for account and data requests. Production legal terms must be reviewed before launch.")}</p>

@@ -116,6 +116,10 @@ public class CommunicationPreference
     public bool Transactional { get; set; } = true;
     public bool Promotional { get; set; }
     public bool Direct { get; set; } = true;
+    [JsonIgnore]
+    public string? WhatsAppConsentPhoneHash { get; set; }
+    [JsonIgnore]
+    public Guid? WhatsAppConsentTenantId { get; set; }
     public bool Birthday { get; set; }
     public int QuietStart { get; set; } = 22;
     public int QuietEnd { get; set; } = 8;

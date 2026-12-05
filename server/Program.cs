@@ -250,7 +250,7 @@ api.MapGet(
 );
 api.MapPost(
         "/auth/register",
-        async (Register r, Db db, IPasswordHasher<User> h) =>
+        async (Register r, Db db, IPasswordHasher<User> h, Access access) =>
         {
             Check(
                 r.Agreed
@@ -271,6 +271,8 @@ api.MapPost(
                 };
                 u.PasswordHash = h.HashPassword(u, r.Password!);
                 db.Users.Add(u);
+                if (r.WhatsAppOptIn)
+                    WhatsAppConsent.RecordSignup(db, access.BoundTenant ?? await PortalParticipants.Tenant(access), null, u, r.Phone);
                 Queue(db, u, "verify");
                 await db.SaveChangesAsync();
             }
@@ -1094,7 +1096,8 @@ public record Register(
     string Phone,
     string Password,
     string Confirmation,
-    bool Agreed
+    bool Agreed,
+    bool WhatsAppOptIn = false
 );
 
 public record Login(string Email, string Password);

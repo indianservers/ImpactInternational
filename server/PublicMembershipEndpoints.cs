@@ -8,7 +8,7 @@ public static class PublicMembershipEndpoints
 {
     public const string WorkflowKind = "PublicSignup";
     public record SignupInput(string Name, string Email, string Phone, string Password,
-        string Confirmation, bool Agreed, Guid RegionId, Guid ClubId, Guid NationalId, string Statement = "");
+        string Confirmation, bool Agreed, Guid RegionId, Guid ClubId, Guid NationalId, string Statement = "", bool WhatsAppOptIn = false);
     sealed record PublicClub(Guid Id, string Name, string Code, string City, string Country,
         Guid RegionId, string Region, Guid NationalId, string National);
 
@@ -106,6 +106,8 @@ public static class PublicMembershipEndpoints
             user.PasswordHash = passwords.HashPassword(user, input.Password!);
             s.Db.Users.Add(user);
             var person = s.NewPerson(personInput); person.UserId = user.Id;
+            if (input.WhatsAppOptIn)
+                WhatsAppConsent.RecordSignup(s.Db, tenant, club.Id, user, input.Phone);
             // Email/contact ownership is not asserted until verification. No membership or role is granted here.
             var application = new MembershipApplication { TenantId = tenant, PersonId = person.Id, ApplicantUserId = user.Id,
                 ClubId = club.Id, CategoryId = category.Id, WorkflowId = workflow.Id, Statement = input.Statement.Trim(),

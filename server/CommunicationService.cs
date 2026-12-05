@@ -651,15 +651,19 @@ public class CommunicationService(
         var suppressed = await Db.CommunicationSuppressions.AnyAsync(s =>
             s.TenantId == tenant && s.Channel == channel && s.AddressHash == Hash(address.ToLowerInvariant()));
         var reason = ContactExclusion(u.Verified, p?.Privacy.TransactionalEmail, p?.Privacy.Marketing,
-            pref, channel, purpose, address, suppressed);
+            pref, channel, purpose, address, suppressed, tenant);
         return (reason.Length == 0, address, reason);
     }
 
     internal static string ContactExclusion(
         bool verified, bool? transactionalEmail, bool? marketing, CommunicationPreference? pref,
-        string channel, string purpose, string address, bool suppressed)
+        string channel, string purpose, string address, bool suppressed, Guid tenant)
     {
         if (suppressed) return "Suppressed";
+        if (channel == "WhatsApp" && pref?.WhatsAppConsentTenantId is Guid consentTenant && consentTenant != tenant)
+            return "WhatsApp opt-in required for this association";
+        if (channel == "WhatsApp" && pref?.WhatsAppConsentPhoneHash is string consentHash && Hash(address) != consentHash)
+            return "WhatsApp opt-in required for this mobile";
         if (channel == "WhatsApp" && (pref?.Transactional != true || purpose == "Promotional" && pref.Promotional != true))
             return "WhatsApp opt-in required";
         var promotional = purpose == "Promotional";
@@ -724,7 +728,7 @@ public class CommunicationService(
                 var address = Address(row.Address, row.UserId);
                 var reason = row.UserId == null ? "No linked account" : ContactExclusion(
                     row.Verified, row.TransactionalEmail, row.Marketing, row.Preference, channel, purpose, address,
-                    suppressed.Contains(Hash(address.ToLowerInvariant())));
+                    suppressed.Contains(Hash(address.ToLowerInvariant())), tenant);
                 if (reason.Length > 0) reasons[reason] = reasons.GetValueOrDefault(reason) + 1;
                 if (sample.Count < 30)
                     sample.Add(new { row.Id, row.DisplayName, reachable = reason.Length == 0, reason });
