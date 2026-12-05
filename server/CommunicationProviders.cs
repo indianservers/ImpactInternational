@@ -678,11 +678,18 @@ public static partial class CommunicationEndpoints
                     var usesNamedParameters = general && named ? (bool?)true : null;
                     var usesImageHeader = general && imageHeader ? (bool?)true : null;
                     var status = compatible ? t.GetProperty("status").GetString()! : "UNSUPPORTED_PARAMETERS";
+                    var category = t.TryGetProperty("category", out var providerCategory) ? providerCategory.GetString() switch
+                    {
+                        "UTILITY" => "Utility",
+                        "MARKETING" => "Marketing",
+                        "AUTHENTICATION" => "Authentication",
+                        _ => "General",
+                    } : "General";
                     count++;
                     if (status == "APPROVED") approved++;
                     if (!compatible) unsupported++;
                     if (existing != null && existing.Body == normalizedBody &&
-                        existing.ProviderStatus == status && existing.Active == compatible && existing.UsesNamedParameters == usesNamedParameters && existing.UsesImageHeader == usesImageHeader)
+                        existing.ProviderStatus == status && existing.Category == category && existing.Active == compatible && existing.UsesNamedParameters == usesNamedParameters && existing.UsesImageHeader == usesImageHeader)
                         continue;
                     if (existing == null)
                     {
@@ -702,6 +709,7 @@ public static partial class CommunicationEndpoints
                         existing.Version++;
                     existing.Body = normalizedBody;
                     existing.ProviderStatus = status;
+                    existing.Category = category;
                     existing.UsesNamedParameters = usesNamedParameters;
                     existing.UsesImageHeader = usesImageHeader;
                     existing.Active = compatible;

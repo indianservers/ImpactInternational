@@ -98,18 +98,25 @@ public class CommunicationWorker(
                         .OrderBy(r => r.Id)
                         .Take(250)
                         .ToListAsync();
-                    var reference = GovernanceService.Unpack<BroadcastReference>(
-                        await s
-                            .Db.GovernanceRequests.Where(r => r.Id == b.ApprovalRequestId)
-                            .Select(r => r.Payload)
-                            .SingleAsync()
-                    );
-                    var snapshot = await s
-                        .Db.CommunicationRevisions.Where(r =>
-                            r.ResourceId == b.Id && r.Version == reference.Version
-                        )
-                        .Select(r => r.Snapshot)
-                        .SingleAsync();
+                    var revisions = s.Db.CommunicationRevisions.Where(r => r.TenantId == b.TenantId && r.ResourceId == b.Id);
+                    string? snapshot;
+                    if (b.ApprovalRequestId != null)
+                    {
+                        var reference = GovernanceService.Unpack<BroadcastReference>(await s.Db.GovernanceRequests
+                            .Where(r => r.Id == b.ApprovalRequestId).Select(r => r.Payload).SingleAsync(stop));
+                        snapshot = await revisions.Where(r => r.Version == reference.Version).Select(r => r.Snapshot).SingleAsync(stop);
+                    }
+                    else
+                    {
+                        snapshot = await revisions.Where(r => r.Kind == "BroadcastImmediate")
+                            .Select(r => r.Snapshot).SingleOrDefaultAsync(stop);
+                        if (snapshot == null)
+                        {
+                            b.Status = "Failed";
+                            b.Version++;
+                            continue;
+                        }
+                    }
                     using var document = JsonDocument.Parse(snapshot);
                     var context = document.RootElement.TryGetProperty(
                         "ResolvedContext",

@@ -287,9 +287,26 @@ public static partial class CommunicationEndpoints
                 await s.Db.Entry(b).ReloadAsync();
                 Check(b.Version == r.Version, "Broadcast changed.", 409);
                 Dictionary<string, string>? frozenContext = null;
-                if (r.Action == "Submit")
+                var immediate = r.Action == "SendNow";
+                if (r.Action == "Submit" || immediate)
                 {
-                    Check(b.Status == "Draft", "Only a draft can be submitted.", 409);
+                    Check(b.Status == "Draft", "Only a draft can be submitted or sent immediately.", 409);
+                    if (immediate)
+                    {
+                        Check((await s.A.User()).PlatformAdmin && (await s.A.Grants(w)).Contains("communications.send"),
+                            "Immediate sending requires Platform Admin and communications sending access.", 403);
+                        Check(b.CreatorId == w.UserId, "Send a draft you created.", 403);
+                        Check(b.Channel == "WhatsApp" && b.Kind == "Campaign" && b.Purpose == "Transactional" && b.Cycles == 1,
+                            "Send now is available for single-run transactional WhatsApp campaigns.", 409);
+                        Check(await s.Db.CommunicationAccounts.AnyAsync(a => a.Id == b.AccountId
+                            && a.TenantId == w.TenantId && a.OrgId == b.OrgId && a.Channel == "WhatsApp" && a.Verified && a.Enabled),
+                            "A verified and enabled WhatsApp sender is required.", 409);
+                        Check(await s.Db.CommunicationTemplates.AnyAsync(t => t.Id == b.TemplateId
+                            && t.TenantId == w.TenantId && t.AccountId == b.AccountId && t.Active
+                            && t.ProviderStatus == "APPROVED" && t.Category == "Utility" && t.Version == b.TemplateVersion),
+                            "Send now requires a synced Meta-approved Utility template.", 409);
+                        b.SendAt = DateTimeOffset.UtcNow;
+                    }
                     await s.Db.SaveChangesAsync();
                     await s.Freeze(b, w);
                     Check(
@@ -318,18 +335,18 @@ public static partial class CommunicationEndpoints
                             }
                         )
                     );
-                    var req = await s.Governance.Request(
-                        w,
-                        b.OrgId,
-                        "CommunicationBroadcast",
-                        "Authorize " + b.Kind + ": " + b.Title,
-                        GovernanceService.Pack(
-                            new BroadcastReference(id, b.Version + 1, b.ContentHash)
-                        )
-                    );
-                    b.ApprovalRequestId = req.Id;
-                    b.Status = "Review";
-                    await s.Governance.Submit(req, w);
+                    if (immediate)
+                        b.Status = "Scheduled";
+                    else
+                    {
+                        var req = await s.Governance.Request(
+                            w, b.OrgId, "CommunicationBroadcast", "Authorize " + b.Kind + ": " + b.Title,
+                            GovernanceService.Pack(new BroadcastReference(id, b.Version + 1, b.ContentHash))
+                        );
+                        b.ApprovalRequestId = req.Id;
+                        b.Status = "Review";
+                        await s.Governance.Submit(req, w);
+                    }
                 }
                 else if (r.Action == "Schedule")
                 {
@@ -397,7 +414,7 @@ public static partial class CommunicationEndpoints
                 else
                     throw new ApiError(400, "Unknown broadcast action.");
                 b.Version++;
-                s.Revision(b, b.Version, "Broadcast", w.UserId, frozenContext);
+                s.Revision(b, b.Version, immediate ? "BroadcastImmediate" : "Broadcast", w.UserId, frozenContext);
                 s.Audit(w, b.OrgId, "broadcast." + r.Action.ToLowerInvariant(), id);
                 await s.Db.SaveChangesAsync();
                 await tx.CommitAsync();

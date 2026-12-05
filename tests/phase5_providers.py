@@ -107,10 +107,11 @@ try:
  check('WhatsApp parameters contain variable value rather than full message',next(data for kind,data in calls if kind=='Meta')['template']['components'][0]['parameters'][0]['text']=='Maya Sen')
  check('provider accepted is not fabricated as delivered',m['DeliveryStatus']=='Accepted')
  general=next(t for t in good(c,'/templates') if t['providerName']=='general_member_notification' and t['accountId']==wa['id'])
- check('General Message is approved with its image header and named fields',general['providerStatus']=='APPROVED' and general['usesImageHeader'] and general['usesNamedParameters'])
+ check('General Message is approved with its image header and named fields',general['providerStatus']=='APPROVED' and general['category']=='Utility' and general['usesImageHeader'] and general['usesNamedParameters'])
  general_campaign=good(c,'/campaigns','POST',{'orgId':club,'title':'Provider General Message QA','body':general['body'],'subject':general['subject'],'channel':'WhatsApp','accountId':wa['id'],'templateId':general['id'],'purpose':'Transactional','rules':json.dumps({'orgId':club})})
- general_campaign=approve(general_campaign)
- good(c,'/campaigns/'+general_campaign['id']+'/status','POST',{'action':'Schedule','version':general_campaign['version']})
+ immediate=good(c,'/campaigns/'+general_campaign['id']+'/status','POST',{'action':'SendNow','version':general_campaign['version']})
+ check('Platform Admin can queue transactional WhatsApp immediately without an approval request',immediate['status']=='Scheduled' and immediate['approvalRequestId'] is None)
+ good(c,'/campaigns/'+general_campaign['id']+'/status','POST',{'action':'SendNow','version':general_campaign['version']},409)
  payload=until(lambda:next((data['template'] for kind,data in calls if kind=='Meta' and data.get('template',{}).get('name')=='general_member_notification'),None))
  check('General Message sends the approved image and four named parameters',
    payload['components'][0]['parameters'][0]['image']['link']=='https://cdn.example.test/impact.jpg'

@@ -28,7 +28,7 @@ import { TemplateSetup } from "./CommunicationUX";
 
 type Sender = { id: string; orgId: string; name: string; channel: string; sender: string; provider?: string; businessId?: string; verified: boolean; enabled: boolean };
 
-type Template = { id: string; name: string; body: string; subject: string; language: string; accountId: string; providerStatus: string; active: boolean };
+type Template = { id: string; name: string; body: string; subject: string; language: string; accountId: string; providerStatus: string; category?: string; active: boolean };
 
 type Unit = { id: string; name: string; parentId: string | null; level: "Region" | "Club"; members: number; ready: number; clubs: number };
 
@@ -221,13 +221,23 @@ export default function WhatsAppComposer() {
 
   const validDate = !schedule || draft.sendAt && Number.isFinite(new Date(draft.sendAt).getTime()) && new Date(draft.sendAt).getTime() > Date.now();
 
-  const canSend = !!(draft.title.trim().length > 1 && template && sender && selection && stats?.reachable && validDate && !audience.isFetching);
-
   const ready = stats?.reachable ?? 0;
+  const purpose = membershipTemplate ? "Transactional" : draft.purpose;
+  const immediateAllowed = !!me?.platformAdmin && !!w?.permissions.includes("communications.send") && purpose === "Transactional" && template?.category === "Utility";
+  const blockers = [
+    draft.title.trim().length < 2 && "Enter a campaign name.",
+    !sender && "Choose a verified WhatsApp sender.",
+    !template && "Choose an approved template.",
+    !selection && "Select recipients.",
+    audience.isFetching ? "Checking recipient eligibility…" : !!selection && !ready &&
+      ("No eligible WhatsApp destinations." + (stats?.reasons.length ? " " + stats.reasons.map(reason => reason.reason + " (" + reason.count + ")").join("; ") + "." : "")),
+  ].filter(Boolean);
+  const canSubmit = !blockers.length && !!validDate;
+  const canSendNow = !blockers.length && immediateAllowed;
 
-  async function submit() {
-
-    if (!canSend || !template || !sender || !selection || saving.current) return;
+  async function submit(action: "Submit" | "SendNow") {
+    const immediate = action === "SendNow";
+    if (!(immediate ? canSendNow : canSubmit) || !template || !sender || !selection || saving.current) return;
 
     saving.current = true;
 
@@ -237,7 +247,7 @@ export default function WhatsAppComposer() {
 
     try {
 
-      const current = await api<Audience>(endpoint + "/whatsapp/audience", "POST", { orgId, selection, filter, purpose: draft.purpose, review: true });
+      const current = await api<Audience>(endpoint + "/whatsapp/audience", "POST", { orgId, selection, filter, purpose, review: true });
 
       if (JSON.stringify(current.stats) !== JSON.stringify(stats)) {
 
@@ -253,7 +263,7 @@ export default function WhatsAppComposer() {
 
         body: template.body, subject: template.subject, purpose: membershipTemplate ? "Transactional" : draft.purpose, rules: JSON.stringify(selection),
 
-        sendAt: schedule ? new Date(draft.sendAt).toISOString() : new Date().toISOString(), timeZone: zone,
+        sendAt: !immediate && schedule ? new Date(draft.sendAt).toISOString() : new Date().toISOString(), timeZone: zone,
 
         version: draft.campaign?.version ?? 1,
 
@@ -273,7 +283,7 @@ export default function WhatsAppComposer() {
 
       saveLocal(saved);
 
-      await api(endpoint + "/campaigns/" + campaign.id + "/status", "POST", { action: "Submit", version: campaign.version });
+      await api(endpoint + "/campaigns/" + campaign.id + "/status", "POST", { action, version: campaign.version });
 
       localStorage.removeItem(draftKey);
 
@@ -283,7 +293,7 @@ export default function WhatsAppComposer() {
 
       setReview(false);
 
-      setNotice("Campaign submitted for independent approval. Track it in Campaigns.");
+      setNotice(immediate ? "Campaign queued for immediate delivery. Track it in Campaigns." : "Campaign submitted for independent approval. Track it in Campaigns.");
 
     } catch (e) { setError(e); } finally { saving.current = false; setBusy(false); }
 
@@ -382,7 +392,7 @@ export default function WhatsAppComposer() {
 
       <p>{draft.title || "Untitled campaign"} · {sender?.name} · {template?.name || "Choose a template"}{template && " · " + template.language}</p>
 
-      <p>{schedule && draft.sendAt ? "Requested schedule " + new Date(draft.sendAt).toLocaleString() + " · " + zone : "Send as soon as the campaign is approved and scheduled"}</p>
+      <p>{schedule && draft.sendAt ? "Requested schedule " + new Date(draft.sendAt).toLocaleString() + " · " + zone : immediateAllowed ? "Choose Send now or submit for approval below." : "The campaign can be scheduled after approval."}</p>
 
       {chosenLabels.length>0 && <p>Selected areas {chosenLabels.map(u=>u.name).join(", ")}</p>}
 
@@ -394,7 +404,7 @@ export default function WhatsAppComposer() {
 
       {!!message && <div className="wa-bubble">{message}</div>}
 
-      <p>Independent approval is required. The campaign will appear in Campaigns for approval and scheduling.</p>
+      <p>{immediateAllowed ? "Send now queues this transactional campaign for eligible recipients. You can also submit it for independent approval." : "Send now is available to Platform Admins using an approved Utility template for a transactional campaign. Other campaigns require independent approval."}</p>
 
     </section> : <div className="wa-columns">
 
@@ -517,9 +527,14 @@ export default function WhatsAppComposer() {
 
       <button type="button" className="secondary" onClick={()=>{try{saveLocal({...draft,accountId:sender?.id ?? ""});setNotice("Draft saved in this browser.");}catch(e){setError(e);}}}>Save draft</button>
 
-      {review ? <button type="button" className="wa-send" disabled={!canSend||busy} onClick={submit}>{busy ? "Submitting…" : "Submit WhatsApp campaign for approval"}</button>
-
-        : <button type="button" className="wa-send" disabled={!canSend} onClick={()=>showReview()}>Review &amp; send to {ready.toLocaleString()}</button>}
+      {review ? <>
+        <button type="button" className="secondary" disabled={!canSubmit||busy} onClick={()=>submit("Submit")}>Submit WhatsApp campaign for approval</button>
+        {immediateAllowed && <button type="button" className="wa-send" disabled={!canSendNow||busy} onClick={()=>submit("SendNow")}>
+          {busy ? "Working…" : "Send now to " + ready.toLocaleString()}
+        </button>}
+      </> : <button type="button" className="wa-send" disabled={!selection||audience.isFetching} onClick={()=>showReview()}>Review recipients</button>}
+      {blockers.length > 0 && <div role="status"><small>{blockers.join(" ")}</small></div>}
+      {review && schedule && !validDate && <small>Choose a future date to submit a scheduled campaign.</small>}
 
     </footer>
 
