@@ -108,6 +108,14 @@ try:
  check('provider accepted is not fabricated as delivered',m['DeliveryStatus']=='Accepted')
  general=next(t for t in good(c,'/templates') if t['providerName']=='general_member_notification' and t['accountId']==wa['id'])
  check('General Message is approved with its image header and named fields',general['providerStatus']=='APPROVED' and general['category']=='Utility' and general['usesImageHeader'] and general['usesNamedParameters'])
+ save_phone=f"""UPDATE "PersonContacts" SET "Verified"={{verified}} WHERE "PersonId"='{pid}' AND "Label"='Provider QA' AND "Value"='+919000000001'"""
+ sql(save_phone.format(verified='false'))
+ preview_body=dict(orgId=club,purpose='Transactional',channel='WhatsApp',rules=json.dumps({'orgId':club,'personIds':[pid]}))
+ good(member,'/preferences','PUT',{'channel':'WhatsApp','transactional':False,'promotional':True})
+ blocked=good(c,'/audiences/preview','POST',preview_body)
+ check('Valid saved member phone still requires WhatsApp opt-in',blocked['reachable']==0 and any(r['reason']=='WhatsApp opt-in required' for r in blocked['reasons']))
+ good(member,'/preferences','PUT',{'channel':'WhatsApp','transactional':True,'promotional':True})
+ check('Opted-in members with a valid saved phone are eligible without phone verification',good(c,'/audiences/preview','POST',preview_body)['reachable']==1)
  general_campaign=good(c,'/campaigns','POST',{'orgId':club,'title':'Provider General Message QA','body':general['body'],'subject':general['subject'],'channel':'WhatsApp','accountId':wa['id'],'templateId':general['id'],'purpose':'Transactional','rules':json.dumps({'orgId':club})})
  immediate=good(c,'/campaigns/'+general_campaign['id']+'/status','POST',{'action':'SendNow','version':general_campaign['version']})
  check('Platform Admin can queue transactional WhatsApp immediately without an approval request',immediate['status']=='Scheduled' and immediate['approvalRequestId'] is None)
@@ -118,6 +126,7 @@ try:
    and [p['parameter_name'] for p in payload['components'][1]['parameters']]==['a','b','c','d']
    and payload['components'][1]['parameters'][0]['text']=='Maya Sen')
 
+ sql(save_phone.format(verified='true'))
  def meta_event(payload,bad=False):
   raw=json.dumps(payload,separators=(',',':')).encode();signature='sha256='+hmac.new(b'fixture-app-secret',raw,hashlib.sha256).hexdigest();return c.request('/communications/webhooks/meta/'+wa['id'],'POST',raw,{'Content-Type':'application/json','X-Hub-Signature-256':'invalid' if bad else signature})[0]
  def status_payload(state):return {'entry':[{'changes':[{'value':{'metadata':{'phone_number_id':'fixture-phone'},'statuses':[{'id':m['ProviderId'],'status':state,'timestamp':str(int(time.time()))}]}}]}]}

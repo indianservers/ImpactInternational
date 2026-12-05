@@ -83,6 +83,13 @@ public class MailWorker(
                     {
                         var communications =
                             scope.ServiceProvider.GetRequiredService<CommunicationService>();
+                        var destinationHash = mail.Channel == "WhatsApp" && mail.Kind == "communication.broadcast"
+                            ? await (from campaignMessage in db.CommunicationMessages
+                                join frozenRecipient in db.CommunicationRecipients
+                                    on new { campaignMessage.BroadcastId, campaignMessage.PersonId } equals new { BroadcastId = (Guid?)frozenRecipient.BroadcastId, PersonId = (Guid?)frozenRecipient.PersonId }
+                                where campaignMessage.Id == mail.CommunicationId && frozenRecipient.TenantId == mail.TenantId
+                                select frozenRecipient.DestinationHash).SingleOrDefaultAsync(stoppingToken)
+                            : null;
                         if (mail.TenantId != null && mail.Kind is not "verify" and not "reset" and not "login-otp")
                         {
                             if (mail.UserId != null)
@@ -91,7 +98,8 @@ public class MailWorker(
                                     mail.TenantId.Value,
                                     mail.UserId,
                                     mail.Channel,
-                                    mail.Purpose
+                                    mail.Purpose,
+                                    allowSavedMemberPhone: destinationHash != null
                                 );
                                 if (!current.Allowed)
                                 {
@@ -169,7 +177,8 @@ public class MailWorker(
                                 mail.TenantId!.Value,
                                 mail.UserId,
                                 mail.Channel,
-                                mail.Purpose
+                                mail.Purpose,
+                                allowSavedMemberPhone: destinationHash != null
                             );
                             var authority = await communications.Sender(
                                 mail.SenderAssignmentId,
@@ -200,11 +209,14 @@ public class MailWorker(
                                                       && other.ClientKey.StartsWith(prefix) && delivery.Recipient == contact.Address
                                                       && !delivery.Suppressed
                                                   select delivery.Id).AnyAsync(stoppingToken);
-                                if (!currentMember || seen)
+                                var changedDestination = destinationHash != null && Access.Hash(contact.Address) != destinationHash;
+                                if (!currentMember || changedDestination || seen)
                                 {
                                     mail.Suppressed = true;
                                     mail.DeliveryStatus = "Suppressed";
-                                    mail.LastError = currentMember ? "Duplicate destination number" : "Membership not current";
+                                    mail.LastError = !currentMember ? "Membership not current"
+                                        : changedDestination ? "Saved phone changed since the campaign was queued"
+                                        : "Duplicate destination number";
                                     await db.SaveChangesAsync(stoppingToken);
                                     await Touch();
                                     await tx.CommitAsync(stoppingToken);

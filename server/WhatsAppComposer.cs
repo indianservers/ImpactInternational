@@ -130,8 +130,9 @@ internal static class WhatsAppComposer
                     Photo = p.Photo != null && p.Privacy.PhotoVisible, p.Privacy.Marketing,
                     Verified = (bool?)user.Verified ?? false, Preference = pref,
                     MembershipId = member.Id, member.Number, member.ClubId, member.Status, member.EndsAt,
-                    Phone = s.Db.PersonContacts.Where(c => c.PersonId == p.Id && c.Kind == "Phone")
-                        .OrderByDescending(c => c.Verified).ThenBy(c => c.Id).Select(c => c.Value.StartsWith("+") ? c.Value : c.NormalizedValue).FirstOrDefault() ?? "",
+                    Phones = s.Db.PersonContacts.Where(c => c.PersonId == p.Id && c.Kind == "Phone")
+                        .OrderByDescending(c => c.Verified).ThenBy(c => c.Id)
+                        .Select(c => c.Value.StartsWith("+") ? c.Value : c.NormalizedValue).ToArray(),
                     LeadershipRole = (from assignment in s.Db.Assignments
                                       join role in s.Db.Roles on assignment.RoleId equals role.Id
                                       where assignment.UserId == p.UserId && assignment.TenantId == w.TenantId
@@ -139,24 +140,22 @@ internal static class WhatsAppComposer
                                           && (assignment.MembershipId == null || assignment.MembershipId == member.Id)
                                       orderby role.Name
                                       select role.Name).FirstOrDefault(),
-                    Address = s.Db.PersonContacts.Where(c => c.PersonId == p.Id && c.Kind == "Phone" && c.Verified)
-                        .OrderBy(c => c.Id).Select(c => c.Value.StartsWith("+") ? c.Value : c.NormalizedValue).FirstOrDefault() ?? "",
                 }).AsNoTracking().Take(500).ToListAsync();
             if (rows.Count == 0) break;
             cursor = rows[^1].Id;
-            var hashes = rows.Select(r => Hash(CommunicationService.WhatsAppNumber(r.Address).ToLowerInvariant())).Distinct().ToArray();
+            var destinations = rows.ToDictionary(r => r.Id, r => CommunicationService.MemberWhatsAppAddress(r.Phones));
+            var hashes = destinations.Values.Where(number => number != "").Select(number => Hash(number)).Distinct().ToArray();
             var suppressed = (await s.Db.CommunicationSuppressions.Where(x => x.TenantId == w.TenantId
                 && x.Channel == "WhatsApp" && hashes.Contains(x.AddressHash)).Select(x => x.AddressHash).ToListAsync()).ToHashSet();
             foreach (var r in rows)
             {
                 var club = units[r.ClubId];
                 var region = club.parentId.HasValue ? units.GetValueOrDefault(club.parentId.Value) : default;
-                var phone = CommunicationService.WhatsAppNumber(r.Phone);
-                var address = CommunicationService.WhatsAppNumber(r.Address);
+                var address = destinations[r.Id];
+                var phone = address != "" ? address : CommunicationService.WhatsAppNumber(r.Phones.FirstOrDefault() ?? "");
                 var reason = r.Status != "Active" || r.EndsAt <= DateTimeOffset.UtcNow ? "Membership not current"
-                    : !System.Text.RegularExpressions.Regex.IsMatch(phone, @"^\+[1-9]\d{6,14}$") ? "Missing or invalid number"
+                    : address == "" ? "Missing or invalid number"
                     : r.UserId == null ? "No linked account"
-                    : address == "" ? "Phone not verified"
                     : CommunicationService.ContactExclusion(r.Verified, null, r.Marketing, r.Preference,
                         "WhatsApp", purpose, address, suppressed.Contains(Hash(address.ToLowerInvariant())));
                 result.Add(new(r.Id, r.MembershipId, r.Name, r.Number, r.ClubId, club.name,

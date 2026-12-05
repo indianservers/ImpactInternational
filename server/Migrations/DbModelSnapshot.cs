@@ -1625,6 +1625,8 @@ namespace Clubs.Api.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<string>("DestinationHash").HasColumnType("text");
+
                     b.Property<string>("RegionName").HasColumnType("text");
 
                     b.Property<string>("MembershipStatus").HasColumnType("text");

@@ -543,6 +543,7 @@ public class CommunicationService(
                         MemberNumber = approved?.Number ?? m.Number,
                         RegionName = approved?.Region is {Length: > 0} region ? region : null,
                         MembershipStatus = approved?.Status,
+                        DestinationHash = approved is { Reason: "" } ? Hash(approved.Address) : null,
                         QueuedCycle = 0,
                         Exclusion = approved?.Reason ?? "",
                         SeenAt = (DateTimeOffset?)null,
@@ -607,11 +608,15 @@ public class CommunicationService(
         return value;
     }
 
+    internal static string MemberWhatsAppAddress(IEnumerable<string> savedPhones) =>
+        savedPhones.Select(WhatsAppNumber).FirstOrDefault(number => Regex.IsMatch(number, @"^\+[1-9][0-9]{6,14}$")) ?? "";
+
     public async Task<(bool Allowed, string Address, string Reason)> Contact(
         Guid tenant,
         Guid? user,
         string channel,
-        string purpose
+        string purpose,
+        bool allowSavedMemberPhone = false
     )
     {
         if (user == null)
@@ -634,7 +639,15 @@ public class CommunicationService(
                 .Select(c => channel == "WhatsApp" && c.Value.StartsWith("+") ? c.Value : c.NormalizedValue)
                 .FirstOrDefaultAsync()
                 ?? "";
-        if (channel == "WhatsApp") address = WhatsAppNumber(address);
+        if (channel == "WhatsApp" && allowSavedMemberPhone && p != null)
+        {
+            var saved = await Db.PersonContacts.Where(c => c.PersonId == p.Id && c.Kind == "Phone")
+                .OrderByDescending(c => c.Verified).ThenBy(c => c.Id)
+                .Select(c => c.Value.StartsWith("+") ? c.Value : c.NormalizedValue).ToArrayAsync();
+            address = MemberWhatsAppAddress(saved);
+        }
+        else if (channel == "WhatsApp")
+            address = WhatsAppNumber(address);
         var suppressed = await Db.CommunicationSuppressions.AnyAsync(s =>
             s.TenantId == tenant && s.Channel == channel && s.AddressHash == Hash(address.ToLowerInvariant()));
         var reason = ContactExclusion(u.Verified, p?.Privacy.TransactionalEmail, p?.Privacy.Marketing,
@@ -647,6 +660,8 @@ public class CommunicationService(
         string channel, string purpose, string address, bool suppressed)
     {
         if (suppressed) return "Suppressed";
+        if (channel == "WhatsApp" && (pref?.Transactional != true || purpose == "Promotional" && pref.Promotional != true))
+            return "WhatsApp opt-in required";
         var promotional = purpose == "Promotional";
         var allowed =
             channel == "InApp" ? verified && (pref?.Transactional ?? true)

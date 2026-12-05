@@ -223,6 +223,7 @@ public class CommunicationRecipient : ITenantRecord
     public string MemberNumber { get; set; } = "";
     public string? RegionName { get; set; }
     public string? MembershipStatus { get; set; }
+    public string? DestinationHash { get; set; }
     public int QueuedCycle { get; set; }
     public string Exclusion { get; set; } = "";
     public DateTimeOffset? SeenAt { get; set; }

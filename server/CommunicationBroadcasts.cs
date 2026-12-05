@@ -120,6 +120,23 @@ public static partial class CommunicationEndpoints
                     CommunicationService.Parse(r.Rules)
                 );
                 Check(r.Purpose is "Promotional" or "Transactional", "Invalid purpose.");
+                if (r.Channel == "WhatsApp")
+                {
+                    var recipients = WhatsAppComposer.Deduplicate(await WhatsAppComposer.Recipients(s, w, r.OrgId, ids, r.Purpose));
+                    var reachable = recipients.Count(recipient => recipient.Reason == "");
+                    var sample = recipients.Take(30).Select(recipient => new
+                    {
+                        recipient.Id, displayName = recipient.Name, reachable = recipient.Reason == "", recipient.Reason,
+                    }).ToArray();
+                    return new
+                    {
+                        matched = recipients.Count, eligible = recipients.Count, reachable, excluded = recipients.Count - reachable,
+                        reasons = recipients.Where(recipient => recipient.Reason != "").GroupBy(recipient => recipient.Reason)
+                            .OrderByDescending(group => group.Count()).Select(group => new { reason = group.Key, count = group.Count() }),
+                        sample, sampleSize = sample.Length, identity = "Distinct PersonId across overlapping rules",
+                        note = "Each matching person is counted once. Eligibility can change before dispatch.",
+                    };
+                }
                 return await s.PreviewAudience(w.TenantId, ids, r.Channel, r.Purpose);
             }
         );
