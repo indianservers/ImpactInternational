@@ -98,9 +98,17 @@ public static class GovernanceEndpoints
                     "governance.documents",
                     "governance.reports"
                 );
+                var positions = await s.Db.OfficerPositions.Where(x => x.TenantId == w.TenantId)
+                    .OrderBy(x => x.Title).ToListAsync();
+                var grants = await s.A.Grants(w);
+                var administrator = await IciPolicy.Administrator(s.A, w);
+                var roles = await s.Db.Roles.Where(x => x.TenantId == w.TenantId).ToDictionaryAsync(x => x.Id);
                 return Results.Ok(
                     new
                     {
+                        appointmentPositionIds = positions.Where(p => p.Active && (p.GrantRoleId == null ||
+                            roles.TryGetValue(p.GrantRoleId.Value, out var role) &&
+                            GovernanceService.GrantError(role, grants, administrator, p.Title) == null)).Select(p => p.Id),
                         levels = await s
                             .Db.Levels.Where(x => x.TenantId == w.TenantId && (ImpactStructure.Kinds.Contains(x.Name) || x.ParentLevelId == null))
                             .Select(x => new
@@ -111,10 +119,7 @@ public static class GovernanceEndpoints
                                 x.ParentLevelId,
                             })
                             .ToListAsync(),
-                        positions = await s
-                            .Db.OfficerPositions.Where(x => x.TenantId == w.TenantId)
-                            .OrderBy(x => x.Title)
-                            .ToListAsync(),
+                        positions,
                         committeeRoles = await s
                             .Db.CommitteeRoles.Where(x => x.TenantId == w.TenantId)
                             .ToListAsync(),

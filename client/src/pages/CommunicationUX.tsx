@@ -50,7 +50,7 @@ export function deliveryHelp(status: string) {
 export function TemplateSetup({ accountId, showSettingsLink = true }: { accountId?: string; showSettingsLink?: boolean }) {
   const { w } = useWorkspace();
   const action = useAction();
-  const [result, setResult] = useCommunicationSession<{ at: string; count?: number; error?: string } | null>(
+  const [result, setResult] = useCommunicationSession<{ at: string; count?: number; approved?: number; unsupported?: number; error?: string } | null>(
     `template-sync:${accountId}`, null, true,
   );
   const canConfigure = w?.permissions.includes("communications.configure");
@@ -60,13 +60,13 @@ export function TemplateSetup({ accountId, showSettingsLink = true }: { accountI
       {accountId && <button type="button" className="secondary" disabled={action.busy} onClick={async () => {
         try {
           const response = await action.run(`/communications/accounts/${accountId}/sync-templates`);
-          setResult({ at: new Date().toISOString(), count: response.synchronized });
+          setResult({ at: new Date().toISOString(), count: response.synchronized, approved: response.approved, unsupported: response.unsupported });
         } catch (error) {
           setResult({ at: new Date().toISOString(), error: error instanceof Error ? error.message : "Sync failed" });
         }
       }}>{action.busy ? "Syncing…" : "Sync WhatsApp templates"}</button>}
     </> : <p>Ask a Platform Admin to verify the sender or sync approved templates.</p>}
-    {result && <small role="status">{new Date(result.at).toLocaleString()} · {result.error || `${result.count} templates synced`}</small>}
+    {result && <small role="status">{new Date(result.at).toLocaleString()} · {result.error || `${result.count} templates synced${result.approved === undefined ? "" : ` · ${result.approved} approved and compatible`}${result.unsupported ? ` · ${result.unsupported} unsupported` : ""}`}</small>}
   </div>;
 }
 

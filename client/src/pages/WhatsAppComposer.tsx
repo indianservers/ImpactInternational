@@ -24,7 +24,9 @@ type Rule = { orgId?: string; unitIds?: string[]; personIds?: string[]; exceptPe
 
 type Draft = { title: string; accountId: string; templateId: string; units: string[]; people: string[]; excluded: string[]; matches: Rule[]; sendAt: string; purpose: "Transactional" | "Promotional"; campaign?: {id:string;version:number} };
 
-type Sender = { id: string; orgId: string; name: string; channel: string; sender: string; verified: boolean; enabled: boolean };
+import { TemplateSetup } from "./CommunicationUX";
+
+type Sender = { id: string; orgId: string; name: string; channel: string; sender: string; provider?: string; businessId?: string; verified: boolean; enabled: boolean };
 
 type Template = { id: string; name: string; body: string; subject: string; language: string; accountId: string; providerStatus: string; active: boolean };
 
@@ -469,7 +471,8 @@ export default function WhatsAppComposer() {
 
         {template && <p className="wa-verified"><CheckCircle2 size={15}/> Approved · {template.language}</p>}
 
-        {!!sender && !templates.isPending && !choices.length && <p className="wa-template-warning"><CircleAlert size={17} aria-hidden="true"/><span>No compatible approved templates.</span><Link to={root+"/Settings?tab=Providers"}>Sync templates</Link></p>}
+        {sender?.provider === "Meta" && sender.businessId && w?.permissions.includes("communications.configure") && <TemplateSetup accountId={sender.id} showSettingsLink={false}/>}
+        {!!sender && !templates.isPending && !choices.length && <p className="wa-template-warning"><CircleAlert size={17} aria-hidden="true"/><span>No compatible approved templates.</span><Link to={root+"/Settings?tab=Providers"}>Provider settings</Link></p>}
 
         <label>Message from approved template<textarea value={template?.body || ""} readOnly rows={7}/></label>
 

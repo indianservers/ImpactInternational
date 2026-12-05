@@ -611,6 +611,9 @@ public static partial class CommunicationEndpoints
                 Check(response.IsSuccessStatusCode, "Template synchronization failed.", 409);
                 using var j = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
                 var count = 0;
+                var approved = 0;
+                var unsupported = 0;
+                await using var tx = await s.A.Mutation(w);
                 foreach (var t in j.RootElement.GetProperty("data").EnumerateArray())
                 {
                     var name = t.GetProperty("name").GetString()!;
@@ -641,6 +644,14 @@ public static partial class CommunicationEndpoints
                         && System
                             .Text.RegularExpressions.Regex.Matches(text, @"\{\{(.*?)\}\}")
                             .All(m => m.Groups[1].Value == "1");
+                    var normalizedBody = text.Replace("{{1}}", "{{member_name}}");
+                    var status = compatible ? t.GetProperty("status").GetString()! : "UNSUPPORTED_PARAMETERS";
+                    count++;
+                    if (status == "APPROVED") approved++;
+                    if (!compatible) unsupported++;
+                    if (existing != null && existing.Body == normalizedBody &&
+                        existing.ProviderStatus == status && existing.Active == compatible)
+                        continue;
                     if (existing == null)
                     {
                         existing = new()
@@ -657,18 +668,18 @@ public static partial class CommunicationEndpoints
                     }
                     else
                         existing.Version++;
-                    existing.Body = text.Replace("{{1}}", "{{member_name}}");
-                    existing.ProviderStatus = compatible
-                        ? t.GetProperty("status").GetString()!
-                        : "UNSUPPORTED_PARAMETERS";
+                    existing.Body = normalizedBody;
+                    existing.ProviderStatus = status;
                     existing.Active = compatible;
                     s.Revision(existing, existing.Version, "Template", w.UserId);
-                    count++;
                 }
                 await s.Db.SaveChangesAsync();
+                await tx.CommitAsync();
                 return new
                 {
                     synchronized = count,
+                    approved,
+                    unsupported,
                     note = "First 100 provider templates; only zero/one body parameter text templates are currently dispatchable.",
                 };
             }

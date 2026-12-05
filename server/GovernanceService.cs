@@ -743,24 +743,22 @@ public class GovernanceService(
         if (role == null)
             return;
         var grants = await A.Grants(w);
-        Check(
-            grants.Contains("roles.assign"),
-            "Role assignment permission required for access-bearing offices.",
-            403
-        );
-        var r = await Db.Roles.SingleOrDefaultAsync(x => x.Id == role && x.TenantId == w.TenantId);
-        if (r != null && IciPolicy.IsRole(r.Name))
-        {
-            Check(IsPresidentAppointment(r.Name, appointmentTitle)
-                && await IciPolicy.Administrator(A, w),
-                "Assign this office in Manage positions so its portfolio and coverage are applied.", 409);
-            return;
-        }
-        Check(
-            r != null && r.Permissions.All(grants.Contains),
-            "The configured access exceeds your authority.",
-            403
-        );
+        var configuredRole = await Db.Roles.SingleOrDefaultAsync(x => x.Id == role && x.TenantId == w.TenantId);
+        var failure = GrantError(configuredRole, grants, await IciPolicy.Administrator(A, w), appointmentTitle);
+        if (failure is { } error)
+            throw new ApiError(error.Status, error.Message);
+    }
+
+    internal static (int Status, string Message)? GrantError(Role? role, IEnumerable<string> grants, bool administrator, string? appointmentTitle)
+    {
+        if (!grants.Contains("roles.assign"))
+            return (403, "Role assignment permission required for access-bearing offices.");
+        if (role != null && IciPolicy.IsRole(role.Name))
+            return IsPresidentAppointment(role.Name, appointmentTitle) && administrator
+                ? null : (409, "Assign this office in Manage positions so its portfolio and coverage are applied.");
+        if (role == null || !role.Permissions.All(grants.Contains))
+            return (403, "The configured access exceeds your authority.");
+        return null;
     }
 
     private static bool IsPresidentAppointment(string role, string? title) =>
