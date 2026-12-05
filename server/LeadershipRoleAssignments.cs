@@ -10,7 +10,8 @@ public static partial class LeadershipCenter
 
     private static async Task<IResult> RoleAssignments(
         HttpContext context, Access access, Guid? orgId, Guid? nationalId, Guid? clubId,
-        Guid? positionId, Guid? termId, string? status, string? search, int page = 1, string? format = null)
+        Guid? positionId, Guid? termId, string? status, string? search, string? level, Guid? roleId,
+        int page = 1, string? format = null)
     {
         Check(format is null or "xlsx", "Choose Excel export.");
         Check(search == null || search.Length <= 120, "Search is too long.");
@@ -24,9 +25,9 @@ public static partial class LeadershipCenter
             Check(canExport, "Role assignment export permission required.", 403);
 
         var units = await (from unit in db.Orgs
-            join level in db.Levels on unit.LevelId equals level.Id
+            join orgLevel in db.Levels on unit.LevelId equals orgLevel.Id
             where unit.TenantId == workspace.TenantId
-            select new AssignmentUnit(unit.Id, unit.ParentId, unit.Name, level.IsClub ? "Club" : level.Name))
+            select new AssignmentUnit(unit.Id, unit.ParentId, unit.Name, orgLevel.IsClub ? "Club" : orgLevel.Name))
             .ToDictionaryAsync(unit => unit.Id);
         AssignmentUnit? National(Guid unitId)
         {
@@ -49,8 +50,11 @@ public static partial class LeadershipCenter
         var clubs = branch.Select(id => units[id]).Where(unit => unit.Level == "Club").OrderBy(unit => unit.Name);
         Check(clubId == null || clubs.Any(unit => unit.Id == clubId), "Club is outside the selected scope.", 404);
 
-        var query = CurrentLeadership.AssignedRoles(db, workspace.TenantId,
-            clubId is Guid club ? [club] : branch);
+        var assignmentUnits = clubId is Guid club ? [units[club]] : branch.Select(id => units[id]).ToArray();
+        var levels = assignmentUnits.Select(unit => unit.Level).Distinct().OrderBy(name => name).ToArray();
+        var assignmentUnitIds = assignmentUnits.Where(unit => string.IsNullOrEmpty(level) || unit.Level == level)
+            .Select(unit => unit.Id).ToArray();
+        var query = CurrentLeadership.AssignedRoles(db, workspace.TenantId, assignmentUnitIds);
         if (termId != null || status is not (null or "" or "Current" or "Active"))
             query = query.Where(_ => false);
         if (positionId is Guid position)
@@ -63,6 +67,10 @@ public static partial class LeadershipCenter
 
         var assignments = await query.OrderBy(row => row.Organization).ThenBy(row => row.Title)
             .ThenBy(row => row.Name).ThenBy(row => row.Id).ToListAsync();
+        var roles = assignments.Select(row => new { id = row.RoleId, name = row.Title })
+            .DistinctBy(row => row.id).OrderBy(row => row.name).ToArray();
+        if (roleId is Guid selectedRole)
+            assignments = assignments.Where(row => row.RoleId == selectedRole).ToList();
         var personIds = assignments.Where(row => row.PersonId.HasValue).Select(row => row.PersonId!.Value).Distinct().ToArray();
         var now = DateTimeOffset.UtcNow;
         var memberships = (await db.Memberships.AsNoTracking().Where(m => m.TenantId == workspace.TenantId
@@ -118,6 +126,6 @@ public static partial class LeadershipCenter
         }
 
         page = Math.Clamp(page, 1, Math.Max(1, (rows.Count + 19) / 20));
-        return Results.Ok(new { total = rows.Count, page, canExport, items = rows.Skip((page - 1) * 20).Take(20), nationals, clubs });
+        return Results.Ok(new { total = rows.Count, page, canExport, items = rows.Skip((page - 1) * 20).Take(20), nationals, clubs, levels, roles });
     }
 }
