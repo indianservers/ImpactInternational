@@ -1625,6 +1625,10 @@ namespace Clubs.Api.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<string>("RegionName").HasColumnType("text");
+
+                    b.Property<string>("MembershipStatus").HasColumnType("text");
+
                     b.Property<string>("MemberNumber")
                         .IsRequired()
                         .HasColumnType("text");
@@ -1774,6 +1778,8 @@ namespace Clubs.Api.Migrations
 
                     b.Property<Guid>("OrgId")
                         .HasColumnType("uuid");
+
+                    b.Property<bool?>("UsesNamedParameters").HasColumnType("boolean");
 
                     b.Property<string>("ProviderName")
                         .IsRequired()

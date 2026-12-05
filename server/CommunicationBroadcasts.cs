@@ -773,6 +773,7 @@ public static partial class CommunicationEndpoints
         row.Active = r.Active;
         row.ProviderName = r.ProviderName;
         row.ProviderStatus = "Not synchronized";
+        row.UsesNamedParameters = null;
         s.Revision(row, row.Version, "Template", w.UserId);
         await s.Db.SaveChangesAsync();
         return row;
@@ -786,7 +787,9 @@ public static partial class CommunicationEndpoints
     {
         var w = await s.A.Workspace("communications.manage");
         await s.Scope(w, r.OrgId);
-        CommunicationService.Content(r.Body, r.Subject);
+        var membershipCampaign = r.Channel == "WhatsApp" && r.TemplateId != null && CommunicationService.MembershipCampaign(r.Body);
+        CommunicationService.Content(r.Body, r.Subject, allowMembershipDraftVariables: membershipCampaign);
+        Check(!membershipCampaign || r.Purpose == "Transactional", "General Message requires a transactional campaign.");
         Check(
             r.Title.Length is > 1 and <= 160
                 && CommunicationService.Channels.Contains(r.Channel)
@@ -961,6 +964,7 @@ public static partial class CommunicationEndpoints
         );
         Check(t != null, "Template unavailable.");
         await s.Scope(w, t.OrgId);
+        Check(!CommunicationService.MembershipCampaign(t.Body), "General Message is available for WhatsApp campaigns.");
         Check(t.Channel == "InApp" || r.AccountId != null, "Select a provider account.");
         if (r.AccountId != null)
             Check(

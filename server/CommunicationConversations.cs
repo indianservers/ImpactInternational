@@ -688,6 +688,7 @@ public static partial class CommunicationEndpoints
                             "Template is not approved for this sending account.",
                             409
                         );
+                        Check(!CommunicationService.MembershipCampaign(chosenTemplate!.Body), "General Message is available for WhatsApp campaigns.");
                         var person = await s.Db.Persons.SingleAsync(p => p.UserId == recipient);
                         var membership = await s
                             .Db.Memberships.Where(x =>

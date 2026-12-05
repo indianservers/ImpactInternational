@@ -44,7 +44,12 @@ public class MetaCommunicationProvider(
         CancellationToken token
     )
     {
-        var parameters = JsonSerializer.Deserialize<string[]>(mail.TemplateParameters) ?? [];
+        using var savedParameters = JsonDocument.Parse(mail.TemplateParameters);
+        var parameters = savedParameters.RootElement.EnumerateArray().Select(value =>
+            value.ValueKind == JsonValueKind.String
+                ? (object)new { type = "text", text = value.GetString() }
+                : new { type = "text", text = value.GetProperty("Text").GetString(), parameter_name = value.GetProperty("Name").GetString() })
+            .ToArray();
         var template = new Dictionary<string, object>
         {
             { "name", mail.TemplateName },
@@ -56,9 +61,7 @@ public class MetaCommunicationProvider(
                 new
                 {
                     type = "body",
-                    parameters = parameters
-                        .Select(value => new { type = "text", text = value })
-                        .ToArray(),
+                    parameters,
                 },
             };
         object payload =
@@ -631,26 +634,32 @@ public static partial class CommunicationEndpoints
                     if (body.ValueKind == JsonValueKind.Undefined)
                         continue;
                     var text = body.GetProperty("text").GetString()!;
-                    // One body parameter is supported; incompatible templates remain unavailable.
-                    var compatible = !System.Text.RegularExpressions.Regex.IsMatch(
-                        text,
-                        @"\{\{([2-9]|\d{2,})\}\}"
-                    );
-                    compatible =
-                        compatible
-                        && t.GetProperty("components")
-                            .EnumerateArray()
-                            .All(c => c.GetProperty("type").GetString() == "BODY")
-                        && System
-                            .Text.RegularExpressions.Regex.Matches(text, @"\{\{(.*?)\}\}")
-                            .All(m => m.Groups[1].Value == "1");
+                    var bodyOnly = t.GetProperty("components").EnumerateArray()
+                        .All(component => component.GetProperty("type").GetString() == "BODY");
+                    var tokens = System.Text.RegularExpressions.Regex.Matches(text, @"\{\{(.*?)\}\}")
+                        .Select(match => match.Groups[1].Value).Distinct().ToArray();
+                    string[] positionalNames = ["1", "2", "3", "4"];
+                    string[] namedNames = ["a", "b", "c", "d"];
+                    var named = tokens.SequenceEqual(namedNames);
+                    var general = bodyOnly && name is ("general_member_notification" or "ici_general_message")
+                        && (tokens.SequenceEqual(positionalNames) || named);
+                    var compatible = bodyOnly && (general || tokens.All(token => token == "1"));
                     var normalizedBody = text.Replace("{{1}}", "{{member_name}}");
+                    if (general)
+                    {
+                        var names = named ? namedNames : positionalNames;
+                        normalizedBody = text.Replace("{{" + names[0] + "}}", "{{member_name}}")
+                            .Replace("{{" + names[1] + "}}", "{{member_id}}")
+                            .Replace("{{" + names[2] + "}}", "{{region_name}}")
+                            .Replace("{{" + names[3] + "}}", "{{membership_status}}");
+                    }
+                    var usesNamedParameters = general && named ? (bool?)true : null;
                     var status = compatible ? t.GetProperty("status").GetString()! : "UNSUPPORTED_PARAMETERS";
                     count++;
                     if (status == "APPROVED") approved++;
                     if (!compatible) unsupported++;
                     if (existing != null && existing.Body == normalizedBody &&
-                        existing.ProviderStatus == status && existing.Active == compatible)
+                        existing.ProviderStatus == status && existing.Active == compatible && existing.UsesNamedParameters == usesNamedParameters)
                         continue;
                     if (existing == null)
                     {
@@ -670,6 +679,7 @@ public static partial class CommunicationEndpoints
                         existing.Version++;
                     existing.Body = normalizedBody;
                     existing.ProviderStatus = status;
+                    existing.UsesNamedParameters = usesNamedParameters;
                     existing.Active = compatible;
                     s.Revision(existing, existing.Version, "Template", w.UserId);
                 }
@@ -680,7 +690,7 @@ public static partial class CommunicationEndpoints
                     synchronized = count,
                     approved,
                     unsupported,
-                    note = "First 100 provider templates; only zero/one body parameter text templates are currently dispatchable.",
+                    note = "First 100 provider templates; includes supported body-only templates and General Message.",
                 };
             }
         );

@@ -5,7 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using static Clubs.Access;
 namespace Clubs;
 
-public static class LeadershipCenter
+public static partial class LeadershipCenter
 {
     public record VacancyTracking(bool Mandatory);
     public record VacancyNote(string Reason,string Priority,DateOnly? ExpectedFillingDate,string ResponsibleAuthority,string? PreviousValue=null);
@@ -19,6 +19,7 @@ public static class LeadershipCenter
     public static void MapLeadershipCenter(this RouteGroupBuilder api)
     {
         api.MapGet("/leadership/center",Summary);
+        api.MapGet("/leadership/role-assignments", RoleAssignments);
         api.MapGet("/leadership/people",Directory);
         api.MapGet("/leadership/directory-statistics", DirectoryStatistics);
         api.MapGet("/leadership/people/{id:guid}",async(Guid id,MembershipService members)=>{

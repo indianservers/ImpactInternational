@@ -11,6 +11,7 @@ internal static class CurrentLeadership
         public Guid RoleId { get; init; }
         public Guid UserId { get; init; }
         public Guid? PersonId { get; init; }
+        public Guid? MembershipId { get; init; }
         public required string Name { get; init; }
         public required string Title { get; init; }
         public required string Organization { get; init; }
@@ -44,6 +45,7 @@ internal static class CurrentLeadership
                    RoleId = assignment.RoleId,
                    UserId = assignment.UserId,
                    PersonId = person,
+                   MembershipId = assignment.MembershipId,
                    Name = user.Name,
                    Title = role.Name,
                    Organization = org.Name,

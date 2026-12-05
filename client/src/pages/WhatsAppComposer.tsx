@@ -166,7 +166,12 @@ export default function WhatsAppComposer() {
 
   const member = audience.data?.sample.find(p => p.id === previewId) || audience.data?.sample[0];
 
-  const message = template?.body.replaceAll("{{member_name}}", member?.name || "{{member_name}}");
+  const membershipTemplate = template?.body.includes("{{membership_status}}") ?? false;
+  const message = member ? template?.body
+    .replaceAll("{{member_name}}", () => member.name)
+    .replaceAll("{{member_id}}", () => member.number || "Not recorded")
+    .replaceAll("{{region_name}}", () => member.region || "Not recorded")
+    .replaceAll("{{membership_status}}", () => member.status || "Not recorded") : template?.body;
 
   const rows = audience.data?.items ?? [];
 
@@ -246,7 +251,7 @@ export default function WhatsAppComposer() {
 
         orgId, accountId: sender.id, templateId: template.id, channel: "WhatsApp", title: draft.title.trim(),
 
-        body: template.body, subject: template.subject, purpose: draft.purpose, rules: JSON.stringify(selection),
+        body: template.body, subject: template.subject, purpose: membershipTemplate ? "Transactional" : draft.purpose, rules: JSON.stringify(selection),
 
         sendAt: schedule ? new Date(draft.sendAt).toISOString() : new Date().toISOString(), timeZone: zone,
 
@@ -465,9 +470,12 @@ export default function WhatsAppComposer() {
 
       <section className="wa-panel"><h2><Send size={19}/> Create message</h2>
 
-        <label>Approved template<select value={template?.id || ""} onChange={e=>setDraft({...draft,templateId:e.target.value})}><option value="">Choose a template</option>
+        <label>Approved template<select value={template?.id || ""} onChange={e=>{
+          const choice = choices.find(t => t.id === e.target.value);
+          setDraft({...draft,templateId:e.target.value, purpose: choice?.body.includes("{{membership_status}}") ? "Transactional" : draft.purpose});
+        }}><option value="">Choose a template</option>
 
-          {choices.map(t=><option key={t.id} value={t.id}>{t.name} · {t.language}</option>)}</select></label>
+          {choices.map(t=><option key={t.id} value={t.id}>{t.body.includes("{{membership_status}}") ? "General Message" : t.name} · {t.language}</option>)}</select></label>
 
         {template && <p className="wa-verified"><CheckCircle2 size={15}/> Approved · {template.language}</p>}
 
@@ -476,9 +484,10 @@ export default function WhatsAppComposer() {
 
         <label>Message from approved template<textarea value={template?.body || ""} readOnly rows={7}/></label>
 
-        {template?.body.includes("{{member_name}}") && <small>Member name is filled automatically for each recipient.</small>}
+        {membershipTemplate ? <small>Name, membership ID, region and status are filled from each recipient’s membership.</small>
+          : template?.body.includes("{{member_name}}") && <small>Member name is filled automatically for each recipient.</small>}
 
-        <label>Purpose<select value={draft.purpose} onChange={e=>setDraft({...draft,purpose:e.target.value as Draft["purpose"]})}><option>Transactional</option><option>Promotional</option></select></label>
+        <label>Purpose<select disabled={membershipTemplate} value={membershipTemplate ? "Transactional" : draft.purpose} onChange={e=>setDraft({...draft,purpose:e.target.value as Draft["purpose"]})}><option>Transactional</option><option>Promotional</option></select></label>
 
         <div className="wa-tabs"><button type="button" aria-pressed={!schedule} onClick={()=>{setSchedule(false);setDraft({...draft,sendAt:""});}}>Send after approval</button><button type="button" aria-pressed={schedule} onClick={()=>setSchedule(true)}>Schedule</button></div>
 

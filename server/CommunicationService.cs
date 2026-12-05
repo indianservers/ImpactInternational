@@ -142,6 +142,8 @@ public class CommunicationService(
         };
     }
 
+    internal static bool MembershipCampaign(string body) => body.Contains("{{membership_status}}");
+
     public static string RenderFrozen(
         string text,
         CommunicationRecipient r,
@@ -150,7 +152,9 @@ public class CommunicationService(
     {
         var result = text.Replace("{{member_name}}", r.Name)
             .Replace("{{club_name}}", r.Club)
-            .Replace("{{member_id}}", r.MemberNumber);
+            .Replace("{{member_id}}", r.MemberNumber)
+            .Replace("{{region_name}}", r.RegionName ?? "Not recorded")
+            .Replace("{{membership_status}}", r.MembershipStatus ?? "Not recorded");
         foreach (var pair in context)
             result = result.Replace("{{" + pair.Key + "}}", pair.Value);
         return result;
@@ -537,6 +541,8 @@ public class CommunicationService(
                         Name = p.DisplayName,
                         Club = approved?.Club ?? m.Club,
                         MemberNumber = approved?.Number ?? m.Number,
+                        RegionName = approved?.Region is {Length: > 0} region ? region : null,
+                        MembershipStatus = approved?.Status,
                         QueuedCycle = 0,
                         Exclusion = approved?.Reason ?? "",
                         SeenAt = (DateTimeOffset?)null,

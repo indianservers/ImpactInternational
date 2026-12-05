@@ -144,6 +144,12 @@ public class CommunicationWorker(
                         string Render(string text) =>
                             CommunicationService.RenderFrozen(text, r, context);
                         var body = Render(b.Body);
+                        var parameters = template?.Body.Contains("{{member_name}}") == true ? new[] { r.Name } : [];
+                        if (template != null && CommunicationService.MembershipCampaign(template.Body))
+                            parameters = [r.Name, r.MemberNumber, r.RegionName ?? "Not recorded", r.MembershipStatus ?? "Not recorded"];
+                        var parameterJson = template?.UsesNamedParameters == true
+                            ? JsonSerializer.Serialize(parameters.Select((value, index) => new { Name = "abcd"[index].ToString(), Text = value }))
+                            : JsonSerializer.Serialize(parameters);
                         var message = new CommunicationMessage
                         {
                             TenantId = b.TenantId,
@@ -178,11 +184,7 @@ public class CommunicationWorker(
                                 TemplateName = template?.ProviderName ?? "",
                                 TemplateVersion = template?.Version ?? 0,
                                 Language = template?.Language ?? "en",
-                                TemplateParameters = JsonSerializer.Serialize(
-                                    template?.Body.Contains("{{member_name}}") == true
-                                        ? new[] { r.Name }
-                                        : Array.Empty<string>()
-                                ),
+                                TemplateParameters = parameterJson,
                             }
                         );
                     }
@@ -339,7 +341,7 @@ public class CommunicationWorker(
                 t => t.Id == rule.TemplateId,
                 stop
             );
-            if (!template.Active || template.Version != rule.TemplateVersion)
+            if (!template.Active || template.Version != rule.TemplateVersion || CommunicationService.MembershipCampaign(template.Body))
                 continue;
             var members = s.Db.Memberships.Where(m =>
                 m.TenantId == rule.TenantId

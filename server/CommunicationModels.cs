@@ -148,6 +148,7 @@ public class CommunicationTemplate : ITenantRecord
     public string Subject { get; set; } = "";
     public string Body { get; set; } = "";
     public string ProviderName { get; set; } = "";
+    public bool? UsesNamedParameters { get; set; }
     public string ProviderStatus { get; set; } = "Not synchronized";
     public bool Active { get; set; } = true;
     public long Version { get; set; } = 1;
@@ -219,6 +220,8 @@ public class CommunicationRecipient : ITenantRecord
     public string Name { get; set; } = "";
     public string Club { get; set; } = "";
     public string MemberNumber { get; set; } = "";
+    public string? RegionName { get; set; }
+    public string? MembershipStatus { get; set; }
     public int QueuedCycle { get; set; }
     public string Exclusion { get; set; } = "";
     public DateTimeOffset? SeenAt { get; set; }
