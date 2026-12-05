@@ -149,6 +149,7 @@ public class CommunicationTemplate : ITenantRecord
     public string Body { get; set; } = "";
     public string ProviderName { get; set; } = "";
     public bool? UsesNamedParameters { get; set; }
+    public bool? UsesImageHeader { get; set; }
     public string ProviderStatus { get; set; } = "Not synchronized";
     public bool Active { get; set; } = true;
     public long Version { get; set; } = 1;

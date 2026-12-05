@@ -1779,6 +1779,8 @@ namespace Clubs.Api.Migrations
                     b.Property<Guid>("OrgId")
                         .HasColumnType("uuid");
 
+                    b.Property<bool?>("UsesImageHeader").HasColumnType("boolean");
+
                     b.Property<bool?>("UsesNamedParameters").HasColumnType("boolean");
 
                     b.Property<string>("ProviderName")

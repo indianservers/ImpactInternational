@@ -774,6 +774,7 @@ public static partial class CommunicationEndpoints
         row.ProviderName = r.ProviderName;
         row.ProviderStatus = "Not synchronized";
         row.UsesNamedParameters = null;
+        row.UsesImageHeader = null;
         s.Revision(row, row.Version, "Template", w.UserId);
         await s.Db.SaveChangesAsync();
         return row;

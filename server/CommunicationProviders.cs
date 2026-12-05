@@ -28,6 +28,17 @@ public class MetaCommunicationProvider(
 ) : ICommunicationProvider
 {
     public string Name => "Meta";
+    internal static bool IsMembershipTemplate(string name) =>
+        name is "general_member_notification" or "ici_general_message";
+
+    internal Uri? MembershipHeader()
+    {
+        var setting = config["Communications:GeneralMessageHeaderUrl"];
+        if (string.IsNullOrWhiteSpace(setting) && Uri.TryCreate(config["PublicOrigin"], UriKind.Absolute, out var origin))
+            setting = new Uri(origin, "/brand/impact-general-message-header.jpg").AbsoluteUri;
+        return Uri.TryCreate(setting, UriKind.Absolute, out var image) && image.Scheme == "https" ? image : null;
+    }
+
     public string BaseUrl =>
         env.IsDevelopment() && config["Communications:MockBase"] is string mock
             ? mock.TrimEnd('/') + "/meta"
@@ -55,15 +66,22 @@ public class MetaCommunicationProvider(
             { "name", mail.TemplateName },
             { "language", new { code = mail.Language } },
         };
-        if (parameters.Length > 0)
-            template["components"] = new[]
+        var components = new List<object>();
+        if (IsMembershipTemplate(mail.TemplateName) && await s.Db.CommunicationTemplates.AnyAsync(t =>
+            t.TenantId == mail.TenantId && t.AccountId == mail.AccountId && t.ProviderName == mail.TemplateName
+            && t.Language == mail.Language && t.Version == mail.TemplateVersion && t.UsesImageHeader == true, token))
+        {
+            var header = MembershipHeader() ?? throw new ApiError(409, "A public General Message header image is required.");
+            components.Add(new
             {
-                new
-                {
-                    type = "body",
-                    parameters,
-                },
-            };
+                type = "header",
+                parameters = new[] { new { type = "image", image = new { link = header.AbsoluteUri } } },
+            });
+        }
+        if (parameters.Length > 0)
+            components.Add(new { type = "body", parameters });
+        if (components.Count > 0)
+            template["components"] = components;
         object payload =
             mail.TemplateName != ""
                 ? new
@@ -634,14 +652,18 @@ public static partial class CommunicationEndpoints
                     if (body.ValueKind == JsonValueKind.Undefined)
                         continue;
                     var text = body.GetProperty("text").GetString()!;
-                    var bodyOnly = t.GetProperty("components").EnumerateArray()
-                        .All(component => component.GetProperty("type").GetString() == "BODY");
+                    var components = t.GetProperty("components").EnumerateArray().ToArray();
+                    var bodyOnly = components.Length == 1;
+                    var imageHeader = components.Length == 2 && components.Any(component =>
+                        component.GetProperty("type").GetString() == "HEADER"
+                        && component.TryGetProperty("format", out var format) && format.GetString() == "IMAGE");
                     var tokens = System.Text.RegularExpressions.Regex.Matches(text, @"\{\{(.*?)\}\}")
                         .Select(match => match.Groups[1].Value).Distinct().ToArray();
                     string[] positionalNames = ["1", "2", "3", "4"];
                     string[] namedNames = ["a", "b", "c", "d"];
                     var named = tokens.SequenceEqual(namedNames);
-                    var general = bodyOnly && name is ("general_member_notification" or "ici_general_message")
+                    var general = MetaCommunicationProvider.IsMembershipTemplate(name)
+                        && (bodyOnly || imageHeader && meta.MembershipHeader() != null)
                         && (tokens.SequenceEqual(positionalNames) || named);
                     var compatible = bodyOnly && (general || tokens.All(token => token == "1"));
                     var normalizedBody = text.Replace("{{1}}", "{{member_name}}");
@@ -654,12 +676,13 @@ public static partial class CommunicationEndpoints
                             .Replace("{{" + names[3] + "}}", "{{membership_status}}");
                     }
                     var usesNamedParameters = general && named ? (bool?)true : null;
+                    var usesImageHeader = general && imageHeader ? (bool?)true : null;
                     var status = compatible ? t.GetProperty("status").GetString()! : "UNSUPPORTED_PARAMETERS";
                     count++;
                     if (status == "APPROVED") approved++;
                     if (!compatible) unsupported++;
                     if (existing != null && existing.Body == normalizedBody &&
-                        existing.ProviderStatus == status && existing.Active == compatible && existing.UsesNamedParameters == usesNamedParameters)
+                        existing.ProviderStatus == status && existing.Active == compatible && existing.UsesNamedParameters == usesNamedParameters && existing.UsesImageHeader == usesImageHeader)
                         continue;
                     if (existing == null)
                     {
@@ -680,6 +703,7 @@ public static partial class CommunicationEndpoints
                     existing.Body = normalizedBody;
                     existing.ProviderStatus = status;
                     existing.UsesNamedParameters = usesNamedParameters;
+                    existing.UsesImageHeader = usesImageHeader;
                     existing.Active = compatible;
                     s.Revision(existing, existing.Version, "Template", w.UserId);
                 }
