@@ -665,7 +665,7 @@ public static partial class CommunicationEndpoints
                     var general = MetaCommunicationProvider.IsMembershipTemplate(name)
                         && (bodyOnly || imageHeader && meta.MembershipHeader() != null)
                         && (tokens.SequenceEqual(positionalNames) || named);
-                    var compatible = bodyOnly && (general || tokens.All(token => token == "1"));
+                    var compatible = general || bodyOnly && tokens.All(token => token == "1");
                     var normalizedBody = text.Replace("{{1}}", "{{member_name}}");
                     if (general)
                     {

@@ -26,7 +26,14 @@ class Mock(BaseHTTPRequestHandler):
    data=b'%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\n%%EOF';self.send_response(200);self.send_header('Content-Type','application/pdf');self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data);return
   if self.path=='/meta/inbound-pdf':return self.answer(200,{'url':'http://127.0.0.1:5085/media-download','mime_type':'application/pdf'})
   if self.path=='/meta/untrusted-media':return self.answer(200,{'url':'http://169.254.169.254/latest/meta-data/','mime_type':'application/pdf'})
-  if 'message_templates' in self.path:return self.answer(200,{'data':[{'name':'community_hello','language':'en','status':'APPROVED','components':[{'type':'BODY','text':'Hello {{1}}, welcome to our community.'}]}]})
+  if 'message_templates' in self.path:
+   return self.answer(200,{'data':[
+    {'name':'community_hello','language':'en','status':'APPROVED','components':[{'type':'BODY','text':'Hello {{1}}, welcome to our community.'}]},
+    {'name':'general_member_notification','language':'en','status':'APPROVED','category':'UTILITY','components':[
+     {'type':'HEADER','format':'IMAGE'},
+     {'type':'BODY','text':'Dear {{a}}, Member ID: {{b}}. Region: {{c}}. Membership Status: {{d}}.'},
+    ]},
+   ]})
   if self.path.startswith('/meta/'):return self.answer(200,{'display_phone_number':'+919999999999','verified_name':'Fictional test sender'})
   return self.answer(200,{'incoming_phone_numbers':[{'phone_number':'+18885550000','sms_url':'https://callback.example.test/twilio'}]})
  def do_POST(self):
@@ -68,7 +75,7 @@ class SMTP(socketserver.StreamRequestHandler):
    else:reply=b'250 OK\r\n'
    self.wfile.write(reply);self.wfile.flush()
 smtp=socketserver.ThreadingTCPServer(('127.0.0.1',2527),SMTP);threading.Thread(target=smtp.serve_forever,daemon=True).start()
-env={**os.environ,'ASPNETCORE_ENVIRONMENT':'Development','ConnectionStrings__Database':'Host=127.0.0.1;Port=55432;Database='+DB+';Username=clubs','Logging__LogLevel__Default':'Warning','Communications__MockBase':'http://127.0.0.1:5085','Communications__PollMilliseconds':'100','Smtp__Host':'127.0.0.1','Smtp__Port':'2527','Smtp__EnableSsl':'false','Smtp__From':'noreply@example.test','Smtp__VerifiedSenders__0':'noreply@example.test','PublicOrigin':'http://127.0.0.1:5174'}
+env={**os.environ,'ASPNETCORE_ENVIRONMENT':'Development','ConnectionStrings__Database':'Host=127.0.0.1;Port=55432;Database='+DB+';Username=clubs','Logging__LogLevel__Default':'Warning','Communications__MockBase':'http://127.0.0.1:5085','Communications__GeneralMessageHeaderUrl':'https://cdn.example.test/impact.jpg','Communications__PollMilliseconds':'100','Smtp__Host':'127.0.0.1','Smtp__Port':'2527','Smtp__EnableSsl':'false','Smtp__From':'noreply@example.test','Smtp__VerifiedSenders__0':'noreply@example.test','PublicOrigin':'http://127.0.0.1:5174'}
 log=open('.infra/phase5-provider-api.log','w',encoding='utf-8');process=subprocess.Popen(['dotnet',os.environ.get('CLUBS_TEST_ASSEMBLY','server/bin/Debug/net10.0/Clubs.Api.dll'),'--urls',support.BASE],env=env,stdout=log,stderr=log)
 try:
  import urllib.request
@@ -99,6 +106,17 @@ try:
  check('WhatsApp adapter sends approved template through HTTP',any(kind=='Meta' and data.get('template',{}).get('name')=='community_hello' for kind,data in calls))
  check('WhatsApp parameters contain variable value rather than full message',next(data for kind,data in calls if kind=='Meta')['template']['components'][0]['parameters'][0]['text']=='Maya Sen')
  check('provider accepted is not fabricated as delivered',m['DeliveryStatus']=='Accepted')
+ general=next(t for t in good(c,'/templates') if t['providerName']=='general_member_notification' and t['accountId']==wa['id'])
+ check('General Message is approved with its image header and named fields',general['providerStatus']=='APPROVED' and general['usesImageHeader'] and general['usesNamedParameters'])
+ general_campaign=good(c,'/campaigns','POST',{'orgId':club,'title':'Provider General Message QA','body':general['body'],'subject':general['subject'],'channel':'WhatsApp','accountId':wa['id'],'templateId':general['id'],'purpose':'Transactional','rules':json.dumps({'orgId':club})})
+ general_campaign=approve(general_campaign)
+ good(c,'/campaigns/'+general_campaign['id']+'/status','POST',{'action':'Schedule','version':general_campaign['version']})
+ payload=until(lambda:next((data['template'] for kind,data in calls if kind=='Meta' and data.get('template',{}).get('name')=='general_member_notification'),None))
+ check('General Message sends the approved image and four named parameters',
+   payload['components'][0]['parameters'][0]['image']['link']=='https://cdn.example.test/impact.jpg'
+   and [p['parameter_name'] for p in payload['components'][1]['parameters']]==['a','b','c','d']
+   and payload['components'][1]['parameters'][0]['text']=='Maya Sen')
+
  def meta_event(payload,bad=False):
   raw=json.dumps(payload,separators=(',',':')).encode();signature='sha256='+hmac.new(b'fixture-app-secret',raw,hashlib.sha256).hexdigest();return c.request('/communications/webhooks/meta/'+wa['id'],'POST',raw,{'Content-Type':'application/json','X-Hub-Signature-256':'invalid' if bad else signature})[0]
  def status_payload(state):return {'entry':[{'changes':[{'value':{'metadata':{'phone_number_id':'fixture-phone'},'statuses':[{'id':m['ProviderId'],'status':state,'timestamp':str(int(time.time()))}]}}]}]}
