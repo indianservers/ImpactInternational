@@ -283,7 +283,7 @@ export default function Administration() {
                   </select></label>}
                   {role?.name === "National Vice President" && <label>Slot<select name="slot" required>
                     <option value="">Choose slot</option>
-                    {[1, 2, 3, 4].map(n => <option key={n}>NVP {n}</option>)}
+                    {Array.from({ length: 8 }, (_, index) => index + 1).map(n => <option key={n}>NVP {n}</option>)}
                   </select></label>}
                   {needsCoverage && <fieldset key={scopeId}><legend>Regional coverage</legend>
                     {regionOptions.map((o: any) => <label className="checkbox" key={o.id}><input type="checkbox" name="regionIds" value={o.id} />{o.name}</label>)}

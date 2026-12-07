@@ -3,7 +3,7 @@ using static Clubs.Access;
 
 namespace Clubs;
 
-public record DelegatedPositionInput(string Role, string Portfolio, Guid? MembershipId, Guid? CurrentAssignmentId);
+public record DelegatedPositionInput(string Role, string Portfolio, Guid? MembershipId, Guid? CurrentAssignmentId, string Slot = "");
 
 public static class DelegatedPositions
 {
@@ -11,11 +11,13 @@ public static class DelegatedPositions
     private static readonly string[] RegionRoles = ["Regional President", "Regional Director", ..IciPolicy.RegionalSupportingRoles];
     private static readonly string[] NationalRoles = [
         "National President", "National Vice President", "National Secretary", "National Treasurer",
-        "National Director", "National Coordinator", ..IciPolicy.NationalAdvisoryRoles,
+        "National Director", "National Coordinator", ..IciPolicy.NationalAdvisoryRoles, ..IciPolicy.NationalTeamRoles,
     ];
 
     private static bool MultipleHolders(string role) =>
-        role is "National Vice President" or "National Director" || IciPolicy.SupportingRole(role);
+        role is "National Vice President" or "National Director" or "National Coordinator" ||
+        (IciPolicy.SupportingRole(role) && !IciPolicy.NationalTeamRoles.Contains(role)) ||
+        IciPolicy.MultipleNationalTeamHolders(role);
 
     private static string[] Portfolios(string role) =>
         IciPolicy.Roles.FirstOrDefault(definition => definition.Name == role)?.Portfolios ?? [];
@@ -86,13 +88,14 @@ public static class DelegatedPositions
                                  where holder.TenantId == scope.Assignment.TenantId && holder.OrgId == unit.Id
                                      && allowedRoles.Contains(role.Name)
                                  orderby user.Name
-                                 select new { holder.Id, Role = role.Name, Portfolio = holder.IciPortfolio, user.Name }).ToListAsync();
+                                 select new { holder.Id, Role = role.Name, Portfolio = holder.IciPortfolio, Slot = holder.IciSlot, user.Name }).ToListAsync();
             return new
             {
                 roles = allowedRoles,
                 portfolios = allowedRoles.Contains("Regional Director") ? IciPolicy.ActivityPortfolios : [],
                 rolePortfolios = allowedRoles.ToDictionary(role => role, Portfolios),
                 multipleRoles = allowedRoles.Where(MultipleHolders).ToArray(),
+                vicePresidentSlots = allowedRoles.Contains("National Vice President") ? IciPolicy.NationalVicePresidentSlots : [],
                 holders,
             };
         });
@@ -135,8 +138,8 @@ public static class DelegatedPositions
             var role = await access.Db.Roles.SingleOrDefaultAsync(r => r.TenantId == assignment.TenantId && r.Name == input.Role)
                 ?? throw new ApiError(409, "This role has not been configured for the association.");
             var occupants = access.Db.Assignments.Where(a => a.TenantId == assignment.TenantId && a.OrgId == unit.Id
-                && a.RoleId == role.Id && a.IciPortfolio == input.Portfolio);
-            var multiple = MultipleHolders(input.Role);
+                && a.RoleId == role.Id && a.IciPortfolio == input.Portfolio && a.IciSlot == input.Slot);
+            var multiple = MultipleHolders(input.Role) && !(input.Role == "National Director" && input.Portfolio == "National pro");
             Assignment? current;
             if (multiple)
             {
@@ -163,7 +166,7 @@ public static class DelegatedPositions
                     await MemberAccounts.Provision(access.Db, [member.PersonId]);
                     await access.Db.Entry(member.Person).ReloadAsync();
                 }
-                Check(member.Person.UserId != null, "Add a unique email to this member’s profile so their sign-in account can be linked.", 409);
+                Check(member.Person.UserId != null, "Add a unique email to this memberï¿½s profile so their sign-in account can be linked.", 409);
                 if (current?.UserId == member!.Person.UserId)
                     return Results.NoContent();
             }
@@ -182,7 +185,7 @@ public static class DelegatedPositions
                         .Select(o => o.Id).ToArrayAsync()
                     : [];
                 await IciWorkflow.InstallAssignment(access, assignment,
-                    new(email, role.Id, unit.Id, input.Portfolio, RegionIds: regions), member.Id);
+                    new(email, role.Id, unit.Id, input.Portfolio, input.Slot, RegionIds: regions), member.Id);
             }
             await access.Db.SaveChangesAsync();
             await transaction.CommitAsync();

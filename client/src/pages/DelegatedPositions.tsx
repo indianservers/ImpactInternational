@@ -6,7 +6,7 @@ import { ErrorBox, PageHeader, Skeleton, useWorkspace } from "../App";
 
 const base = "/ici/delegated-positions";
 type Unit = { id: string; name: string; code: string; level: string; parentId: string | null };
-type Holder = { id: string; name: string; role: string; portfolio: string };
+type Holder = { id: string; name: string; role: string; portfolio: string; slot: string };
 type Candidate = { id: string; name: string; number: string; club: string; accountLinked: boolean };
 
 export default function DelegatedPositions() {
@@ -29,7 +29,7 @@ function PositionWorkspace({ preferredLevel, administrator }: { preferredLevel: 
     (unit.name + " " + unit.code).toLowerCase().includes(unitSearch.trim().toLowerCase())) ?? [];
 
   return <>
-    <PageHeader title="Assign ICI roles" description="Choose a unit, select a post, and assign an active member.">
+    <PageHeader title="Manage positions" description="Choose a unit, select a post, and assign an active member.">
       {administrator && <Link className="button secondary" to="/app/ici?tab=team">All ICI roles and coverage</Link>}
     </PageHeader>
     <ErrorBox error={units.error} />
@@ -48,38 +48,48 @@ function PositionWorkspace({ preferredLevel, administrator }: { preferredLevel: 
         {unitId && !options.some(unit => unit.id === unitId) && <option value={unitId}>{units.data.find(unit => unit.id === unitId)?.name}</option>}
       </select></label>
     </section>}
-    {unitId && <PositionEditor key={(w?.id ?? "") + unitId} orgId={unitId} showClub={level !== "Club"} />}
+    {unitId && <PositionEditor key={(w?.id ?? "") + unitId} orgId={unitId} showClub={level !== "Club"} regions={level === "National" ? units.data?.filter(unit => unit.level === "Region" && unit.parentId === unitId) : undefined} />}
   </>;
 }
 
-function PositionEditor({ orgId, showClub }: { orgId: string; showClub: boolean }) {
+function PositionEditor({ orgId, showClub, regions, fixedRole }: { orgId: string; showClub: boolean; regions?: Unit[]; fixedRole?: string }) {
   const { w } = useWorkspace();
   const client = useQueryClient();
-  const [position, setPosition] = useState("");
+  const [position, setPosition] = useState(fixedRole ? fixedRole + "||" : "");
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   const [candidate, setCandidate] = useState("");
   const [notice, setNotice] = useState("");
-  const positions = useQuery<{ roles: string[]; rolePortfolios: Record<string, string[]>; multipleRoles: string[]; holders: Holder[] }>({
+  const positions = useQuery<{ roles: string[]; rolePortfolios: Record<string, string[]>; multipleRoles: string[]; vicePresidentSlots: string[]; holders: Holder[] }>({
     queryKey: ["delegated-positions", w?.id, orgId],
     queryFn: () => api(base + "/" + orgId),
   });
   const members = useQuery<{items: Candidate[]; total: number; size: number}>({
     queryKey: ["delegated-position-members", w?.id, orgId, search.trim(), page],
     queryFn: () => api(base + "/" + orgId + "/members?" + new URLSearchParams({ search: search.trim(), page: String(page) })),
-    enabled: !!position,
+    enabled: !!position && !position.startsWith("region:"),
   });
-  const slots = positions.data?.roles.flatMap(role => (positions.data!.rolePortfolios[role]?.length ? positions.data!.rolePortfolios[role] : [""])
-    .map(portfolio => ({ role, portfolio, key: role + "|" + portfolio, label: portfolio ? role + " · " + portfolio : role }))) ?? [];
+  const slots = positions.data?.roles.filter(role => !fixedRole || role === fixedRole).flatMap(role => {
+    const portfolios = positions.data?.rolePortfolios[role] ?? [];
+    const numbers = role === "National Vice President" ? ["", ...(positions.data?.vicePresidentSlots ?? [])] : [""];
+    return (portfolios.length ? portfolios : [""]).flatMap(portfolio => numbers.map(number => ({
+      role, portfolio, number, key: [role, portfolio, number].join("|"),
+      label: number ? role + " " + number.slice(4) : portfolio === "National pro" && role === "National Director"
+        ? "National Director - PR" : portfolio ? role + " · " + portfolio : role,
+    })));
+  }) ?? [];
   const slot = slots.find(item => item.key === position);
-  const holderFor = (role: string, portfolio: string) => positions.data?.holders.filter(holder => holder.role === role && holder.portfolio === portfolio) ?? [];
-  const holders = slot ? holderFor(slot.role, slot.portfolio) : [];
-  const multiple = !!slot && !!positions.data?.multipleRoles.includes(slot.role);
+  const region = regions?.find(unit => position === "region:" + unit.id);
+  const holderFor = (item: (typeof slots)[number]) => positions.data?.holders.filter(holder =>
+    holder.role === item.role && holder.portfolio === item.portfolio && holder.slot === item.number) ?? [];
+  const holders = slot ? holderFor(slot) : [];
+  const multiple = !!slot && !!positions.data?.multipleRoles.includes(slot.role)
+    && !(slot.role === "National Director" && slot.portfolio === "National pro");
   const holder = multiple ? undefined : holders[0];
   const editable = multiple || holders.length < 2;
   const update = useMutation({
     mutationFn: ({ membershipId, currentAssignmentId }: { membershipId: string | null; currentAssignmentId: string | null }) => api(base + "/" + orgId, "PUT", {
-      role: slot?.role, portfolio: slot?.portfolio, membershipId, currentAssignmentId,
+      role: slot?.role, portfolio: slot?.portfolio, slot: slot?.number, membershipId, currentAssignmentId,
     }),
     onSuccess: async (_, { membershipId }) => {
       setNotice(membershipId ? "Officer assigned." : "Officer removed.");
@@ -96,18 +106,21 @@ function PositionEditor({ orgId, showClub }: { orgId: string; showClub: boolean 
   });
 
   return <section className="panel form-stack">
-    <h2>Positions</h2>
+    {!fixedRole && <h2>Positions</h2>}
     <ErrorBox error={positions.error || members.error || update.error} />
     {positions.isPending && <Skeleton />}
     {notice && <p role="status">{notice}</p>}
     {slots.length > 0 && <form className="form-stack" onSubmit={e => { e.preventDefault(); if (candidate && slot && editable) update.mutate({ membershipId: candidate, currentAssignmentId: holder?.id ?? null }); }}>
-      <label>Position<select required value={position} onChange={e => { setPosition(e.target.value); setCandidate(""); setSearch(""); setPage(1); setNotice(""); update.reset(); }}>
+      {!fixedRole && <label>Position<select required value={position} onChange={e => { setPosition(e.target.value); setCandidate(""); setSearch(""); setPage(1); setNotice(""); update.reset(); }}>
         <option value="">Choose a position</option>
         {slots.map(item => {
-          const holders = holderFor(item.role, item.portfolio);
+          const holders = holderFor(item);
           return <option key={item.key} value={item.key}>{item.label} — {holders.map(person => person.name).join(", ") || "Vacant"}</option>;
         })}
-      </select></label>
+        {!!regions?.length && <optgroup label="Regional presidents">
+          {regions.map((unit, index) => <option key={unit.id} value={"region:" + unit.id}>Regional President {index + 1} · {unit.name}</option>)}
+        </optgroup>}
+      </select></label>}
       {slot && !editable && <p>Multiple holders are assigned. Resolve the duplicate assignments in administration.</p>}
       {slot && multiple && holders.length > 0 && <div>
         <h3>Assigned officers</h3>
@@ -140,5 +153,6 @@ function PositionEditor({ orgId, showClub }: { orgId: string; showClub: boolean 
         </div>
       </>}
     </form>}
+    {region && <PositionEditor key={region.id} orgId={region.id} showClub fixedRole="Regional President" />}
   </section>;
 }

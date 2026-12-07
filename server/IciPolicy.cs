@@ -14,6 +14,16 @@ public static class IciPolicy
         "National Advisor", "National Training Advisor", "National Business Advisor",
         "National Service Advisor", "National Membership Advisor", "National Communications Advisor"
     ];
+    public static readonly string[] NationalTeamRoles = [
+        "Immediate Past National President", "Past National President", "IRO Coordinator",
+        "ND Technical Team", "Advisory Team", "Head Board"
+    ];
+    public static readonly string[] NationalVicePresidentSlots =
+        Enumerable.Range(1, 8).Select(number => $"NVP {number}").ToArray();
+
+    public static bool MultipleNationalTeamHolders(string role) =>
+        role is "Past National President" or "IRO Coordinator" or "Advisory Team" or "Head Board";
+
     public static readonly string[] RegionalSupportingRoles = [
         "Regional Vice President", "Regional Secretary", "Regional Treasurer", "Regional Advisor",
         "Regional Training Advisor", "Regional Business Advisor", "Regional Service Advisor",
@@ -26,10 +36,10 @@ public static class IciPolicy
         "Club Youth Lead", "Club Events Lead", "Club Community Outreach Lead", "Club Project Coordinator"
     ];
     internal static bool SupportingRole(string name) =>
-        NationalAdvisoryRoles.Contains(name) || RegionalSupportingRoles.Contains(name) || ClubSupportingRoles.Contains(name);
+        NationalAdvisoryRoles.Contains(name) || NationalTeamRoles.Contains(name) || RegionalSupportingRoles.Contains(name) || ClubSupportingRoles.Contains(name);
 
     public static readonly IciRoleDefinition[] Roles = [
-        ..NationalAdvisoryRoles.Select(name => new IciRoleDefinition(name, "National", ["Own profile and career updates"], [], [])),
+        ..NationalAdvisoryRoles.Concat(NationalTeamRoles).Select(name => new IciRoleDefinition(name, "National", ["Own profile and career updates"], [], [])),
         ..RegionalSupportingRoles.Select(name => new IciRoleDefinition(name, "Region", ["Own profile and career updates"], [], [])),
         ..ClubSupportingRoles.Select(name => new IciRoleDefinition(name, "Club", ["Own profile and career updates"], [], [])),
         new("Executive Board","International",["Title clearance","Final member transfer approval","Club creation and regional mapping","Region-to-NVP mapping","Regional event bid and report approval","Leadership handovers including National President","Confidential legal case tracking"],["Members and activities across authorized regions and clubs"],[]),
@@ -101,7 +111,7 @@ public static class IciPolicy
                 var titles = new[] { definition.Name };
                 foreach (var title in titles)
                     if (!await db.OfficerPositions.AnyAsync(p => p.TenantId == tenant.Id && p.LevelId == level.Id && p.Title == title))
-                        db.OfficerPositions.Add(new OfficerPosition { TenantId = tenant.Id, LevelId = level.Id, Title = title, Code = "ICI-" + Guid.NewGuid().ToString("N")[..12], GrantRoleId = role.Id, RequireActiveMembership = true, MaximumHolders = definition.Name is "National Vice President" or "Regional Director" or "National Director" or "National Coordinator" or "Office Bearers" or "Executive Board" || SupportingRole(definition.Name) ? null : 1 });
+                        db.OfficerPositions.Add(new OfficerPosition { TenantId = tenant.Id, LevelId = level.Id, Title = title, Code = "ICI-" + Guid.NewGuid().ToString("N")[..12], GrantRoleId = role.Id, RequireActiveMembership = true, MaximumHolders = definition.Name is "National Vice President" or "Regional Director" or "National Director" or "National Coordinator" or "Office Bearers" or "Executive Board" || (SupportingRole(definition.Name) && !NationalTeamRoles.Contains(definition.Name)) || MultipleNationalTeamHolders(definition.Name) ? null : 1 });
             }
             await db.SaveChangesAsync();
         }
@@ -113,16 +123,17 @@ public static class IciPolicy
         Check(await a.Db.Orgs.AnyAsync(o => o.Id == orgId && o.TenantId == tenant && o.Status == "Active" && a.Db.Levels.Any(l => l.Id == o.LevelId && l.Name == definition.Level)), "Assign this role at the " + definition.Level + " level.");
         Check(!PortfolioRequired(role) || definition.Portfolios.Contains(portfolio), "Choose the role's assigned portfolio.");
         Check(PortfolioRequired(role) || portfolio == "", "This role does not use a portfolio.");
-        Check(role != "National Vice President" || new[] { "", "NVP 1", "NVP 2", "NVP 3", "NVP 4" }.Contains(slot), "Invalid legacy NVP slot.");
+        Check(role != "National Vice President" || (slot == "" || NationalVicePresidentSlots.Contains(slot)), "Invalid National Vice President slot.");
         Check(role == "National Vice President" || slot == "", "Slots are only used for National Vice Presidents.");
         Check(regions.Length <= 1000 && regions.Distinct().Count() == regions.Length, "Invalid region coverage.");
         Check(role == "National Vice President" || !CoverageRequired(role) || regions.Length > 0, "Assign at least one region before activating this role.");
         Check(CoverageRequired(role) || regions.Length == 0, "This role uses its organizational branch, not separate region coverage.");
         foreach (var region in regions)
             Check(await a.Tree(tenant, orgId).AnyAsync(o => o.Id == region && o.Status == "Active" && a.Db.Levels.Any(l => l.Id == o.LevelId && l.Name == "Region")), "Region coverage must be within the assigned national unit.");
-        if (role is "Club President" or "Regional President" or "National President" or "National Secretary" or "National Treasurer")
+        if (role is "Club President" or "Regional President" or "National President" or "National Secretary" or "National Treasurer" or "Immediate Past National President" or "ND Technical Team")
             Check(!await a.Db.Assignments.AnyAsync(w => w.TenantId == tenant && w.OrgId == orgId && w.Id != except && a.Db.Roles.Any(r => r.Id == w.RoleId && r.Name == role)), "This office is occupied. Use a team handover to replace its holder.", 409);
-        if (PortfolioRequired(role) && role != "National Director")
+        if ((PortfolioRequired(role) && role is not ("National Director" or "National Coordinator"))
+            || (role == "National Director" && portfolio == "National pro"))
             Check(!await a.Db.Assignments.AnyAsync(w => w.TenantId == tenant && w.OrgId == orgId && w.Id != except && w.IciPortfolio == portfolio && a.Db.Roles.Any(r => r.Id == w.RoleId && r.Name == role)), "This portfolio already has an assigned official.", 409);
         if (role == "National Vice President")
         {
