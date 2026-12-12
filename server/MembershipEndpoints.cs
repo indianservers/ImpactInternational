@@ -306,6 +306,22 @@ public static class MembershipEndpoints
                                 a.OrgId,
                             }
                         ).ToListAsync();
+                var adminRoleId = ManagementRoleId(m.TenantId, "Admin");
+                var coAdminRoleId = ManagementRoleId(m.TenantId, "Co-Admin");
+                var managementAssignments = u.PlatformAdmin && !own && !directory && p.UserId.HasValue
+                    ? await (
+                        from assignment in s.Db.Assignments
+                        join org in s.Db.Orgs on assignment.OrgId equals org.Id
+                        where assignment.UserId == p.UserId && assignment.TenantId == m.TenantId
+                            && org.TenantId == m.TenantId && org.ParentId == null
+                            && (assignment.RoleId == adminRoleId || assignment.RoleId == coAdminRoleId)
+                        select new
+                        {
+                            assignment.Id,
+                            Name = assignment.RoleId == adminRoleId ? "Admin" : "Co-Admin",
+                        }
+                    ).ToListAsync()
+                    : [];
                 if ((privateProfile || contacts && !directory) && !own)
                     s.Db.Audits.Add(
                         new()
@@ -456,8 +472,12 @@ public static class MembershipEndpoints
                                 .ToListAsync(),
                         canPresidentTransfer = w != null && (await IciPolicy.Role(s.Access, w) is "Regional President" or "National President"),
                         canManage = grants.Contains("members.manage"),
-                        canEditPerson = own
-                            || grants.Contains("members.manage") && p.UserId == null,
+                        managementAssignments,
+                        canAssignManagementRole = !directory && u.PlatformAdmin && w != null
+                            && p.UserId != null && await s.Db.Users.AnyAsync(account =>
+                                account.Id == p.UserId && account.Verified),
+                        canEditPerson = own || !directory && w != null
+                            && await s.CanEditPerson(w, p, grants),
                         hasCurrentCard = await s.Db.DigitalCards.AnyAsync(x =>
                             x.MembershipId == id && x.RevokedAt == null
                         )
@@ -546,24 +566,62 @@ public static class MembershipEndpoints
             "/members/{id:guid}/person",
             async (Guid id, PersonInput r, MembershipService s) =>
             {
-                var w = await s.Access.Workspace("members.manage");
+                var w = await s.Access.WorkspaceAny("members.manage", Access.EditMemberProfile);
                 await using var tx = await s.Access.Mutation(w);
                 await s.Lock(id);
-                var m = await s.Find(id, "members.manage", false);
+                var grants = await s.Access.Grants(w);
+                var m = await s.Find(id, grants.Contains("members.manage")
+                    ? "members.manage" : Access.EditMemberProfile, false);
                 var p = await s.People.SingleAsync(x => x.Id == m.PersonId);
                 await s.Lock(p.Id);
-                await s.UpdatePerson(p, r);
+                await s.UpdatePerson(p, r, w);
                 s.Activity(m, w.UserId, "profile.updated");
                 await s.Db.SaveChangesAsync();
 
-                if (m.Status is "Inactive" or "Active")
-                    await s.LinkSavedMembership(m, p, w.UserId);
+                await s.LinkSavedMembership(m, p, w.UserId);
 
                 await s.Db.SaveChangesAsync();
                 await tx.CommitAsync();
                 return Results.NoContent();
             }
         );
+        api.MapPost("/members/{id:guid}/management-role", async (
+            Guid id, MemberManagementRoleInput input, MembershipService s) =>
+        {
+            var access = s.Access;
+            Check((await access.User()).PlatformAdmin, "Platform administrator required.", 403);
+            Check(IsManagementRole(input.Role), "Choose Admin or Co-Admin.");
+            var w = await access.Workspace("roles.assign");
+            await using var tx = await access.Mutation(w);
+            var member = await s.Find(id, "members.view", false);
+            await s.Lock(member.PersonId);
+            var account = await s.Db.Persons.Where(p => p.Id == member.PersonId)
+                .Select(p => p.UserId).SingleAsync();
+            Check(account.HasValue && await s.Db.Users.AnyAsync(u => u.Id == account && u.Verified),
+                "A verified linked account is required.", 409);
+            var roleId = ManagementRoleId(w.TenantId, input.Role);
+            Check(await s.Db.Roles.AnyAsync(r => r.Id == roleId && r.TenantId == w.TenantId && r.Name == input.Role),
+                "This management role is unavailable.", 409);
+            var headquarters = await s.Db.Orgs.Where(o => o.TenantId == w.TenantId
+                    && o.ParentId == null && o.Status == "Active")
+                .Select(o => (Guid?)o.Id).SingleOrDefaultAsync();
+            Check(headquarters.HasValue, "Association headquarters is unavailable.", 409);
+            if (!await s.Db.Assignments.AnyAsync(a => a.UserId == account && a.RoleId == roleId
+                    && a.OrgId == headquarters && a.TenantId == w.TenantId))
+            {
+                var assignment = new Assignment
+                {
+                    UserId = account!.Value,
+                    RoleId = roleId,
+                    OrgId = headquarters!.Value,
+                    TenantId = w.TenantId,
+                };
+                s.Db.Assignments.Add(assignment);
+                await access.Log(w, "role.assign", assignment.Id.ToString(), input.Role);
+            }
+            await tx.CommitAsync();
+            return Results.NoContent();
+        });
         api.MapPost(
             "/members",
             async (ManualMember r, MembershipService s) =>
@@ -1313,6 +1371,7 @@ public class CohortMetric
 }
 
 public record ContactRequestInput(string Message);
+public record MemberManagementRoleInput(string Role);
 
 public record ContactResponseInput(string Status, string Reply = "");
 

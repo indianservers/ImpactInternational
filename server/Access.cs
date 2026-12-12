@@ -12,6 +12,11 @@ public class ApiError(int status, string message) : Exception(message)
 
 public class Access(Db db, IHttpContextAccessor ctx)
 {
+    public const string EditMemberProfile = "members.profile.edit";
+    public static bool IsManagementRole(string? name) => name is "Admin" or "Co-Admin";
+    public static Guid ManagementRoleId(Guid tenantId, string name) =>
+        new(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(
+            $"clubs.management-role:{tenantId:D}:{name}")).AsSpan(0, 16));
     public Db Db => db;
     public Guid? BoundTenant=>ctx.HttpContext?.Items["tenant-domain"] as Guid?;
     public static readonly string[] All =
@@ -162,6 +167,8 @@ public class Access(Db db, IHttpContextAccessor ctx)
         // Discovery is a workspace baseline, not an assignable role grant.
         if(await db.Users.AnyAsync(u=>u.Id==w.UserId&&u.PlatformAdmin))return [.. All, NetworkingEndpoints.View];
         var role=await db.Roles.Where(r=>r.Id==w.RoleId&&r.TenantId==w.TenantId).Select(r=>r.Name).SingleOrDefaultAsync() ?? "";
+        if (IsManagementRole(role) && w.RoleId == ManagementRoleId(w.TenantId, role))
+            return [.. All, NetworkingEndpoints.View];
         var grants=IciPolicy.IsRole(role)?IciPolicy.Permissions(role):await db.RolePermissions.Where(x=>x.RoleId==w.RoleId).Select(x=>x.PermissionId).ToArrayAsync();
         if(role is not "Association Super Admin" and not "Main Admin")grants=grants.Where(p=>!p.StartsWith("communications.")).ToArray();
         if (role == "National President")
@@ -171,6 +178,8 @@ public class Access(Db db, IHttpContextAccessor ctx)
             grants = [.. grants, LeaderCommunications.MemberAnnouncements];
         if (role is "National President" or "Regional President" or "Club President")
             grants = grants.Concat(["members.cards", "cards.issue", "cards.bulk"]).Distinct().ToArray();
+        if (role is "National President" or "Club President")
+            grants = [.. grants, EditMemberProfile];
         if(!IciPolicy.IsRole(role)&&LeaderCommunications.PresidentLevels.ContainsKey(role))grants=grants.Concat(new[]{"members.approve","members.view","directory.view","leadership.view","governance.approve"}).Distinct().ToArray();
         var associationAdmin = role is "Association Super Admin" or "Main Admin";
         if (associationAdmin || IciPolicy.AssociationMemberReaders.Contains(role))

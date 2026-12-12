@@ -1705,7 +1705,7 @@ export function MyIdCard() {
       <Header
         title="My Impact membership card"
         description="Your Impact identity, ready to carry. Download your latest valid card as a print-ready PDF."
-        action={current&&<a className="card-primary card-download-main" href="/api/v1/my/id-card/download-latest"><Download size={18}/>Download my card</a>}
+        action={current&&<a className="card-primary card-download-main" href="/api/v1/my/id-card/download-latest" download><Download size={18}/>Download ID card (PDF)</a>}
       />
       <section className="card-member-welcome"><div><span>IMPACT INTERNATIONAL · MEMBER WALLET</span><h2>One community. A world of impact.</h2><p>Your photo, membership ID, club and secure verification in one beautifully crafted identity card.</p></div><ShieldCheck size={48}/></section>
       <ErrorBox error={q.error || prepareError} />

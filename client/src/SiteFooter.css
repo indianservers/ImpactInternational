@@ -1,0 +1,31 @@
+.public-page-layout {
+  min-height: 100svh;
+  display: flex;
+  flex-direction: column;
+}
+
+.public-page-content {
+  flex: 1 0 auto;
+  min-width: 0;
+}
+
+footer.site-footer,
+.app-shell.unified-navigation > .main-column > footer.site-footer {
+  position: static;
+  display: block;
+  margin: 0;
+  padding: 16px clamp(12px, 4vw, 32px);
+  text-align: center;
+  border-top: 1px solid var(--line, #e7ecf3);
+  background: var(--surface, #fff);
+  color: var(--muted, #526176);
+  font-size: 0.8125rem;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.site-footer a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+}

@@ -82,7 +82,7 @@ const areaDefinitions = [
   { id: "announcements", label: "Announcements", icon: Mail, groups: [["Announcements", "announcements"]] },
   { id: "tools", label: "Finance", icon: Wallet, groups: [["Finance", "finance"]] },
   { id: "intelligence", label: "Intelligence", icon: ChartNoAxesCombined, groups: [["Intelligence", "intelligence"]] },
-  { id: "administration", label: "Settings & access", icon: Settings, groups: [["Access & audit", "administration"], ["Module settings", "configuration"]] },
+  { id: "administration", label: "Administration", icon: Settings, groups: [["Access & audit", "administration"], ["Module settings", "configuration"]] },
 ];
 const configurationPaths = ["/app/membership-settings", "/app/governance-settings", "/app/event-settings"];
 const features = featureSections.flatMap(section => section.tabs.map(t => ({ ...t, groupId: configurationPaths.includes(t.to) ? "configuration" : ["/app/approvals", "/app/transfers"].includes(t.to) ? "requests" : section.id })));

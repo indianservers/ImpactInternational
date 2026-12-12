@@ -360,32 +360,36 @@ public class MembershipService(
         p.UpdatedAt = DateTimeOffset.UtcNow;
     }
 
-    public async Task UpdatePerson(Person p, PersonInput r)
+    public async Task<bool> CanEditPerson(Assignment w, Person p, string[] grants)
+    {
+        var allowed = grants.Contains(Access.EditMemberProfile)
+            || grants.Contains("members.manage") && (p.UserId == null
+                || (await access.User()).PlatformAdmin
+                || w.RoleId == Access.ManagementRoleId(w.TenantId, "Admin")
+                || w.RoleId == Access.ManagementRoleId(w.TenantId, "Co-Admin")
+                || await Db.Roles.AnyAsync(role => role.Id == w.RoleId
+                    && (role.Name == "Main Admin" || role.Name == "Association Super Admin")));
+        if (!allowed) return false;
+        var scoped = Scoped(w);
+        return await scoped.AnyAsync(m => m.PersonId == p.Id)
+            && !await Db.Memberships.AnyAsync(m => m.PersonId == p.Id
+                && !scoped.Any(visible => visible.Id == m.Id));
+    }
+
+    public async Task UpdatePerson(Person p, PersonInput r, Assignment? workspace = null)
     {
         Validate(r);
         Check(r.Version == p.Version, "The profile changed. Refresh before editing.", 409);
         var u = await access.User();
         if (p.UserId != u.Id)
         {
-            Check(
-                p.UserId == null,
-                "A linked member controls their verified personal profile.",
-                403
-            );
-            var w = await access.Workspace("members.manage");
-            Check(
-                await Scoped(w).AnyAsync(x => x.PersonId == p.Id),
-                "Person outside authorized scope.",
-                403
-            );
-            Check(
-                !await Db
-                    .Memberships.Where(x => x.PersonId == p.Id)
-                    .AnyAsync(x => !Scoped(w).Any(s => s.Id == x.Id)),
-                "Shared identity changes require its verified owner.",
-                403
-            );
+            Check(workspace != null && await CanEditPerson(workspace, p, await access.Grants(workspace)),
+                "This member profile is outside your editing authority.", 403);
         }
+        if (workspace != null && p.UserId != u.Id)
+            await CorrectImportedLoginEmail(p, r);
+        var verifiedEmails = p.Contacts.Where(c => c.Kind == "Email" && c.Verified)
+            .Select(c => c.NormalizedValue).ToHashSet();
         // Older editors omit business fields; preserve their tags when updating other details.
         if (r.BusinessTags == null) r = r with { BusinessTags = p.Tags.Where(t => t.Kind == "Business").Select(t => t.Value).ToArray() };
         Db.PersonContacts.RemoveRange(p.Contacts);
@@ -403,9 +407,8 @@ public class MembershipService(
                 NormalizedValue = Normalize(x.Value, x.Kind),
                 Verified =
                     x.Kind == "Email"
-                    && u.Verified
-                    && Normalize(x.Value, x.Kind) == u.Email
-                    && p.UserId == u.Id,
+                    && (verifiedEmails.Contains(Normalize(x.Value, x.Kind))
+                        || u.Verified && Normalize(x.Value, x.Kind) == u.Email && p.UserId == u.Id),
             })
             .ToList();
         p.Addresses = (r.Addresses ?? [])
@@ -428,6 +431,35 @@ public class MembershipService(
         Db.PersonTags.AddRange(p.Tags);
         p.Version++;
         await Db.SaveChangesAsync();
+    }
+
+    private async Task CorrectImportedLoginEmail(Person person, PersonInput input)
+    {
+        if (person.UserId is not Guid userId) return;
+        var user = await Db.Users.SingleAsync(u => u.Id == userId);
+        if (user.PlatformAdmin || user.PasswordHash.Length != 0
+            || await Db.Assignments.AnyAsync(a => a.UserId == userId &&
+                (a.MembershipId == null || Db.Roles.Any(role => role.Id == a.RoleId && role.Name != "Club Member")))
+            || !person.Contacts.Any(c => c.Kind == "Email" && c.NormalizedValue == user.Email))
+            return;
+
+        var emails = (input.Contacts ?? []).Where(c => c.Kind == "Email")
+            .Select(c => Normalize(c.Value, c.Kind)).Distinct().ToArray();
+        if (emails.Length != 1 || emails[0] == user.Email) return;
+        var email = emails[0];
+        Check(!await Db.Users.AnyAsync(u => u.Id != userId && u.Email == email)
+            && !await Db.PersonContacts.AnyAsync(c => c.PersonId != person.Id && c.Kind == "Email"
+                && c.NormalizedValue == email), "That email is already used by another account or member.", 409);
+
+        var previousEmail = user.Email;
+        user.Email = email;
+        await Db.Sessions.Where(s => s.UserId == userId).ExecuteDeleteAsync();
+        await Db.Mails.Where(m => m.UserId == userId && m.Recipient == previousEmail && !m.Used
+                && (m.Kind == "reset" || m.Kind == "verify" || m.Kind == "login-otp"))
+            .ExecuteUpdateAsync(update => update.SetProperty(m => m.Used, true)
+                .SetProperty(m => m.Suppressed, true).SetProperty(m => m.Link, "").SetProperty(m => m.Body, ""));
+        await Db.LoginChallenges.Where(c => c.UserId == userId && !c.Used)
+            .ExecuteUpdateAsync(update => update.SetProperty(c => c.Used, true).SetProperty(c => c.CodeProtected, ""));
     }
 
     public async Task<object> Profile(
@@ -790,10 +822,13 @@ public class MembershipService(
 
     public async Task LinkSavedMembership(Membership member, Person person, Guid actor)
     {
-        if (!await AnnualDues.Applies(Db, member.TenantId) || member.Club.Status != "Active")
+        if (member.Status is not ("Active" or "Inactive")
+            || !await AnnualDues.Applies(Db, member.TenantId) || member.Club.Status != "Active")
             return;
 
-        if (member.Status == "Inactive")
+        // Profile edits can repair an incomplete registration. Active memberships retain their status.
+        var incompleteRegistration = member.Status == "Inactive";
+        if (incompleteRegistration)
         {
             var latest = await Db.MembershipHistory.Where(h => h.MembershipId == member.Id)
                 .OrderByDescending(h => h.EffectiveAt).ThenByDescending(h => h.RecordedAt)
@@ -803,7 +838,7 @@ public class MembershipService(
         }
         await MemberAccounts.Provision(Db, [person.Id]);
         await Db.Entry(person).ReloadAsync();
-        if (member.Status != "Inactive" || person.UserId == null)
+        if (!incompleteRegistration || person.UserId == null)
             return;
 
         // Activate only when the saved email uniquely identifies the linked account.

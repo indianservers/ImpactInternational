@@ -14,6 +14,9 @@ import {
   Plus,
   UserRound,
   CalendarDays,
+  MessageCircle,
+  BriefcaseBusiness,
+  Users,
 } from "lucide-react";
 import { api, apiForm } from "../api";
 import { PageHeader, Skeleton, ErrorBox, useWorkspace } from "../App";
@@ -24,6 +27,41 @@ import {
   PrivacyEditor,
 } from "../MemberComponents";
 import { TransferForm } from "./MemberProfile";
+import "./MemberPortal.css";
+
+function useMemberCardAvailability(membershipId?: string) {
+  return useQuery<{canDownload: boolean; reason: string}>({
+    queryKey: ["my-card-availability", membershipId],
+    queryFn: () => api("/my/id-card/availability?" + new URLSearchParams({ membershipId: membershipId! })),
+    enabled: !!membershipId,
+  });
+}
+
+function ClubMemberShortcuts({ membershipId }: { membershipId?: string }) {
+  const { w } = useWorkspace();
+  const card = useMemberCardAvailability(membershipId);
+  const networking = useQuery<{eligible: boolean}>({
+    queryKey: ["community-growth", w?.id, "/networking/me"],
+    queryFn: () => api("/networking/me"),
+    enabled: !!w,
+  });
+  return (
+    <section className="member-quick-actions" aria-label="Club member shortcuts">
+      {card.data?.canDownload ? (
+        <a className="button" href={"/api/v1/my/id-card/download-latest?" + new URLSearchParams({ membershipId: membershipId! })} download>
+          <Download size={18} /> Download ID card
+        </a>
+      ) : (
+        <Link className="button" to="/app/my-id"><CreditCard size={18} /> My ID card</Link>
+      )}
+      <Link className="button secondary" to="/app/community"><MessageCircle size={18} /> Club activity</Link>
+      <Link className="button secondary" to="/app/my-club-members"><Users size={18} /> My club members</Link>
+      <Link className="button secondary" to={networking.data?.eligible ? "/app/community/opportunities?compose=1" : "/app/community/opportunities"}>
+        <BriefcaseBusiness size={18} /> {networking.data?.eligible ? "Post a requirement" : "Business opportunities"}
+      </Link>
+    </section>
+  );
+}
 export function MemberDocuments() {
   const { w, me } = useWorkspace();
   const qc = useQueryClient();
@@ -114,6 +152,7 @@ export default function MemberPortal() {
     p = d.profile,
     m =
       d.memberships.find((x: any) => x.id === chosen) ||
+      d.memberships.find((x: any) => x.clubId === w?.orgId && x.status === "Active") ||
       d.memberships.find((x: any) => x.status === "Active") ||
       d.memberships[0],
     contact = d.clubContacts?.find((c: any) => c.id === m?.clubId);
@@ -144,6 +183,7 @@ export default function MemberPortal() {
         {w?.permissions.includes("directory.view") && <Link className="button secondary" to="/app/announcements">Announcements</Link>}
         {w?.permissions.includes("networking.view") && <Link className="button secondary" to="/app/networking">Search member network</Link>}
       </PageHeader>
+      {w?.role === "Club Member" && <ClubMemberShortcuts membershipId={m?.id} />}
       <ErrorBox error={error} />
       {message && (
         <div className="success" role="status">
@@ -489,10 +529,7 @@ function DigitalIdentity({ membership: m }: any) {
     queryKey: ["my-cards", m.id],
     queryFn: () => api("/members/" + m.id + "/cards"),
   });
-  const availability = useQuery<{canDownload: boolean; reason: string}>({
-    queryKey: ["my-card-availability", m.id],
-    queryFn: () => api("/my/id-card/availability?" + new URLSearchParams({ membershipId: m.id })),
-  });
+  const availability = useMemberCardAvailability(m.id);
   const valid =
       m.status === "Active" && (!m.endsAt || new Date(m.endsAt) > new Date()),
     card = cards.data?.find((c: any) => !c.revokedAt);

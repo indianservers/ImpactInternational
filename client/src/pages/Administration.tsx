@@ -2,9 +2,12 @@ import { impactRole } from "../brand";
 import SectionTabs from "../SectionTabs";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
 import { ShieldCheck, Plus, X } from "lucide-react";
 import { useDialog } from "../useDialog";
 import { api } from "../api";
+import { useDebounce } from "../GovernanceUI";
+import AddMemberWizard from "./AddMemberWizard";
 import {
   PageHeader,
   Skeleton,
@@ -12,9 +15,10 @@ import {
   useWorkspace,
 } from "../App";
 export default function Administration() {
-  const [section, setSection] = useState("Roles");
   const { w, me } = useWorkspace(),
     qc = useQueryClient();
+  const [section, setSection] = useState(me?.platformAdmin ? "Members" : "Roles");
+  const [addMember, setAddMember] = useState(false);
   const [form, setForm] = useState<any>(null),
     [error, setError] = useState<unknown>(),
     [busy, setBusy] = useState(false);
@@ -41,6 +45,7 @@ export default function Administration() {
     enabled: form?.kind === "assignment" && !!w?.permissions.includes("ici.view"),
   });
   const role = roles.data?.find((r: any) => r.id === form?.roleId);
+  const isManagementRole = (name: string) => name === "Admin" || name === "Co-Admin";
   const office = ici.data?.definitions.find((d: any) => d.name === role?.name);
   const scopes = office
     ? (ici.data?.units || []).filter((o: any) => o.level === office.level)
@@ -65,6 +70,7 @@ export default function Administration() {
       setForm(null);
       qc.invalidateQueries({ queryKey: ["roles"] });
       qc.invalidateQueries({ queryKey: ["assignments"] });
+      qc.invalidateQueries({ queryKey: ["management-accounts"] });
     } catch (e) {
       setError(e);
     } finally {
@@ -91,7 +97,18 @@ export default function Administration() {
         )}
       </PageHeader>
       <ErrorBox error={roles.error || error} />
-      <SectionTabs id="access" label="Access management" tabs={["Roles", "Assignments"]} value={section} onChange={setSection} />
+      <SectionTabs id="access" label="Access management" tabs={me?.platformAdmin ? ["Roles", "Assignments", "Members", "Admins & Co-Admins"] : ["Roles", "Assignments"]} value={section} onChange={setSection} />
+      {me?.platformAdmin && section === "Members" && (
+        <PlatformMembers workspaceId={w?.id} onAdd={() => setAddMember(true)} />
+      )}
+      {me?.platformAdmin && section === "Admins & Co-Admins" && <ManagementAccounts workspaceId={w?.id} />}
+      {addMember && me?.platformAdmin && (
+        <AddMemberWizard onClose={() => setAddMember(false)} onDone={() => {
+          setAddMember(false);
+          qc.invalidateQueries({ queryKey: ["members"] });
+          qc.invalidateQueries({ queryKey: ["member-metrics"] });
+        }} />
+      )}
       <section className="panel" role="tabpanel" id="access-panel-0" aria-labelledby="access-tab-0" hidden={section !== "Roles"}>
         <div className="section-heading">
           <div>
@@ -113,7 +130,7 @@ export default function Administration() {
                   <th>Permission</th>
                   {roles.data?.map((r: any) => (
                     <th key={r.id}>
-                      {w?.permissions.includes("roles.manage") ? (
+                      {w?.permissions.includes("roles.manage") && !isManagementRole(r.name) ? (
                         <button
                           className="text-button"
                           onClick={() => {
@@ -196,7 +213,8 @@ export default function Administration() {
                   <td>{x.organization}</td>
                   <td>
                     {w?.permissions.includes("roles.assign") &&
-                      x.email !== me.email && (
+                      x.email !== me.email &&
+                      (me.platformAdmin || (!x.platformAdmin && !isManagementRole(x.role))) && (
                         <button
                           className="secondary"
                           onClick={async () => {
@@ -208,6 +226,7 @@ export default function Administration() {
                               return;
                             try {
                               await api("/assignments/" + x.id, "DELETE");
+                              qc.invalidateQueries({ queryKey: ["management-accounts"] });
                               qc.invalidateQueries({
                                 queryKey: ["assignments"],
                               });
@@ -259,7 +278,7 @@ export default function Administration() {
                     Role
                     <select name="roleId" required value={form.roleId || ""} onChange={e => setForm({ ...form, roleId: e.target.value, orgId: "" })}>
                       <option value="">Choose role</option>
-                      {roles.data?.map((r: any) => (
+                      {roles.data?.filter((r: any) => me.platformAdmin || !isManagementRole(r.name)).map((r: any) => (
                         <option key={r.id} value={r.id}>
                           {impactRole(r.name)}
                         </option>
@@ -329,5 +348,164 @@ export default function Administration() {
         </div>
       )}
     </>
+  );
+}
+
+type MemberResult = {
+  id: string;
+  name: string;
+  number: string;
+  club: string;
+  email: string | null;
+};
+
+type ManagementAccount = {
+  id: string;
+  name: string;
+  email: string;
+  platformAdmin: boolean;
+  membershipId: string | null;
+  managementRoles: string[];
+  otherRoles: { id: string; name: string; organization: string; iciPortfolio: string; iciSlot: string }[];
+};
+
+function ManagementAccounts({ workspaceId }: { workspaceId?: string }) {
+  const [page, setPage] = useState(1);
+  const [search, setSearch] = useState("");
+  const [role, setRole] = useState("");
+  const term = useDebounce(search.trim());
+  const query = useQuery({
+    queryKey: ["management-accounts", workspaceId, page, term, role],
+    queryFn: () => api<{ items: ManagementAccount[]; total: number; size: number }>(
+      "/administration/management-accounts?" + new URLSearchParams({ page: String(page), search: term, role }),
+    ),
+    enabled: !!workspaceId,
+  });
+  return (
+    <section className="panel" role="tabpanel" id="access-panel-3" aria-labelledby="access-tab-3">
+      <h2>Admins &amp; Co-Admins</h2>
+      <p>See who has management access and their other roles in this association.</p>
+      <div className="form-grid">
+        <label>Search by name or email
+          <input type="search" value={search} maxLength={200} onChange={event => {
+            setSearch(event.target.value);
+            setPage(1);
+          }} />
+        </label>
+        <label>Filter by management role
+          <select value={role} onChange={event => {
+            setRole(event.target.value);
+            setPage(1);
+          }}>
+            <option value="">All management roles</option>
+            <option>Admin</option>
+            <option>Co-Admin</option>
+          </select>
+        </label>
+      </div>
+      <ErrorBox error={query.error} />
+      {query.isPending && workspaceId && <Skeleton />}
+      {query.data && (
+        <>
+          {query.data.items.length === 0 && <p>{term || role
+            ? "No management accounts match your filters."
+            : "No Admin or Co-Admin accounts on this page."}</p>}
+          {query.data.items.map(account => (
+            <article className="context-row" key={account.id}>
+              <div>
+                <strong>{account.name || account.email}</strong>
+                <small>{account.email}</small>
+                <p>{[...new Set(account.managementRoles)].join(" · ")}</p>
+                <details open>
+                  <summary>Other roles</summary>
+                  {account.platformAdmin || account.otherRoles.length > 0 ? (
+                    <ul>
+                      {account.platformAdmin && <li>Platform Admin</li>}
+                      {account.otherRoles.map(role => (
+                        <li key={role.id}>
+                          {[impactRole(role.name), role.organization, role.iciPortfolio, role.iciSlot].filter(Boolean).join(" · ")}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : <p>No other roles</p>}
+                </details>
+              </div>
+              {account.membershipId ? (
+                <Link className="button secondary" to={"/app/members/" + account.membershipId}>Open member profile</Link>
+              ) : <small>No linked member profile</small>}
+            </article>
+          ))}
+          {query.data.total > query.data.size && (
+            <div className="pager">
+              <button type="button" className="secondary" disabled={page === 1} onClick={() => setPage(page - 1)}>Previous</button>
+              <span>Page {page}</span>
+              <button type="button" className="secondary" disabled={page * query.data.size >= query.data.total} onClick={() => setPage(page + 1)}>Next</button>
+            </div>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+function PlatformMembers({ workspaceId, onAdd }: { workspaceId?: string; onAdd: () => void }) {
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const term = useDebounce(search.trim());
+  const size = 20;
+  const members = useQuery({
+    queryKey: ["members", "administration", workspaceId, term, page],
+    queryFn: () => api<{ items: MemberResult[]; total: number }>(
+      "/members?" + new URLSearchParams({ search: term, page: String(page), size: String(size) }),
+    ),
+    enabled: !!workspaceId,
+  });
+
+  return (
+    <section className="panel" role="tabpanel" id="access-panel-2" aria-labelledby="access-tab-2">
+      <div className="section-heading">
+        <div>
+          <h2>Manage members</h2>
+          <p>Add a member or open their profile to update details and correct an imported email.</p>
+        </div>
+        <button type="button" onClick={onAdd}><Plus size={16} /> Add member</button>
+      </div>
+      <label>
+        Find a member
+        <input type="search" placeholder="Name or member ID" maxLength={100} value={search}
+          onChange={event => { setSearch(event.target.value); setPage(1); }} />
+      </label>
+      <ErrorBox error={members.error} />
+      {members.isPending && workspaceId && <Skeleton />}
+      {members.data && (
+        <>
+          <div className="table-scroll">
+            <table>
+              <thead><tr><th>Member</th><th>Club</th><th>Email</th><th>Actions</th></tr></thead>
+              <tbody>
+                {members.data.items.map(member => (
+                  <tr key={member.id}>
+                    <td>{member.name}<small>{member.number}</small></td>
+                    <td>{member.club}</td>
+                    <td>{member.email || "No email recorded"}</td>
+                    <td>
+                      <Link to={"/app/members/" + member.id}>Edit profile</Link>
+                      {" · "}
+                      <Link to={"/app/members/" + member.id + "?repair=email"}>Edit email</Link>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {members.data.items.length === 0 && <p>No members match your search.</p>}
+          <div className="pager">
+            <button type="button" className="secondary" disabled={page === 1} onClick={() => setPage(page - 1)}>Previous</button>
+            <span>Page {page}</span>
+            <button type="button" className="secondary" disabled={page * size >= members.data.total} onClick={() => setPage(page + 1)}>Next</button>
+          </div>
+        </>
+      )}
+    </section>
   );
 }

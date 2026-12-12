@@ -707,7 +707,15 @@ api.MapGet(
     async (Access a) =>
     {
         var w = await a.Workspace("roles.view");
-        return await a.Db.Roles.Where(x => x.TenantId == w.TenantId).ToListAsync();
+        var roles = await a.Db.Roles.Where(x => x.TenantId == w.TenantId).ToListAsync();
+        return roles.Select(role => new
+        {
+            role.Id,
+            role.TenantId,
+            role.Name,
+            Permissions = IsManagementRole(role.Name) && role.Id == ManagementRoleId(role.TenantId, role.Name)
+                ? All : role.Permissions,
+        });
     }
 );
 api.MapGet(
@@ -726,6 +734,7 @@ api.MapPost(
         var held = await a.Grants(w);
         Check(
             (r.Name?.Trim().Length ?? 0) > 0
+                && !IsManagementRole(r.Name)
                 && r.Permissions.All(held.Contains)
                 && r.Permissions.All(All.Contains),
             "Invalid role or excessive permissions.",
@@ -754,6 +763,7 @@ api.MapPut(
             x.Id == id && x.TenantId == w.TenantId
         );
         Check(role != null, "Role missing.", 404);
+        Check(!IsManagementRole(role!.Name) && !IsManagementRole(r.Name), "Management roles are fixed.", 403);
         Check(!IciPolicy.IsRole(role.Name), "ICI role definitions are fixed. Configure holders and coverage in the role workspace.", 409);
         Check(
             !await a.Db.Assignments.AnyAsync(x => x.RoleId == id),
@@ -792,6 +802,7 @@ api.MapGet(
             {
                 x.Id,
                 u.Email,
+                u.PlatformAdmin,
                 User = u.Name,
                 Role = r.Name,
                 Organization = o.Name,
@@ -801,6 +812,57 @@ api.MapGet(
             .ToListAsync();
     }
 );
+api.MapGet("/administration/management-accounts", async (
+    Access a, int page = 1, string? search = null, string? role = null) =>
+{
+    Check((await a.User()).PlatformAdmin, "Platform administrator required.", 403);
+    var w = await a.Workspace("roles.view");
+    const int size = 25;
+    page = Math.Clamp(page, 1, 10000);
+    var db = a.Db;
+    var adminId = ManagementRoleId(w.TenantId, "Admin");
+    var coAdminId = ManagementRoleId(w.TenantId, "Co-Admin");
+    var term = search?.Trim().ToLowerInvariant() ?? "";
+    Check(term.Length <= 200, "Search must be 200 characters or fewer.");
+    Check(string.IsNullOrEmpty(role) || IsManagementRole(role), "Choose Admin or Co-Admin.");
+    Guid? filterRoleId = string.IsNullOrEmpty(role) ? null : role == "Admin" ? adminId : coAdminId;
+    var managementAssignments =
+        from assignment in db.Assignments
+        join org in db.Orgs on assignment.OrgId equals org.Id
+        where assignment.TenantId == w.TenantId && org.TenantId == w.TenantId && org.ParentId == null
+            && (assignment.RoleId == adminId || assignment.RoleId == coAdminId)
+        select assignment;
+    var accounts = db.Users.AsNoTracking()
+        .Where(user => managementAssignments.Any(assignment => assignment.UserId == user.Id
+            && (!filterRoleId.HasValue || assignment.RoleId == filterRoleId.Value)));
+    if (term.Length > 0)
+        accounts = accounts.Where(user => user.Name.ToLower().Contains(term) || user.Email.ToLower().Contains(term));
+    var total = await accounts.CountAsync();
+    var items = await accounts.OrderBy(user => user.Name).ThenBy(user => user.Id)
+        .Skip((page - 1) * size).Take(size)
+        .Select(user => new
+        {
+            user.Id,
+            user.Name,
+            user.Email,
+            user.PlatformAdmin,
+            MembershipId = db.Memberships.Where(m => m.TenantId == w.TenantId && m.Person.UserId == user.Id)
+                .OrderByDescending(m => m.Status == "Active").ThenByDescending(m => m.JoinedAt).ThenBy(m => m.Id)
+                .Select(m => (Guid?)m.Id).FirstOrDefault(),
+            ManagementRoles = managementAssignments.Where(assignment => assignment.UserId == user.Id)
+                .Select(assignment => assignment.RoleId == adminId ? "Admin" : "Co-Admin").ToList(),
+            OtherRoles = (
+                from assignment in db.Assignments
+                join role in db.Roles on assignment.RoleId equals role.Id
+                join org in db.Orgs on assignment.OrgId equals org.Id
+                where assignment.UserId == user.Id && assignment.TenantId == w.TenantId
+                    && assignment.RoleId != adminId && assignment.RoleId != coAdminId
+                orderby role.Name, org.Name
+                select new { assignment.Id, role.Name, Organization = org.Name, assignment.IciPortfolio, assignment.IciSlot }
+            ).ToList(),
+        }).ToListAsync();
+    return Results.Ok(new { items, total, page, size });
+});
 api.MapPost(
     "/assignments",
     async (AssignRequest r, Access a) =>
@@ -824,6 +886,12 @@ api.MapPost(
         }
         var u = await a.Db.Users.SingleOrDefaultAsync(x => x.Email == r.Email.ToLowerInvariant());
         Check(u != null && u.Verified, "Verified account required.");
+        if (IsManagementRole(role!.Name))
+        {
+            Check((await a.User()).PlatformAdmin, "Only platform administrators can assign management roles.", 403);
+            Check(await a.Db.Orgs.AnyAsync(o => o.Id == r.OrgId && o.ParentId == null),
+                "Management roles require the association headquarters.", 403);
+        }
         a.Db.Assignments.Add(
             new()
             {
@@ -951,6 +1019,10 @@ api.MapDelete(
             x.Id == id && x.TenantId == w.TenantId
         );
         Check(assignment != null, "Assignment not found.", 404);
+        if (!(await a.User()).PlatformAdmin)
+            Check(!await a.Db.Users.AnyAsync(u => u.Id == assignment!.UserId && u.PlatformAdmin)
+                && !await a.Db.Roles.AnyAsync(r => r.Id == assignment!.RoleId && (r.Name == "Admin" || r.Name == "Co-Admin")),
+                "Only platform administrators can revoke platform or management access.", 403);
         Check(
             assignment.UserId != w.UserId,
             "Use another administrator to revoke your own access."
@@ -1087,6 +1159,15 @@ using (var structureScope = app.Services.CreateScope())
     await ImpactStructure.Configure(setupDb);
     await LeaderCommunications.Configure(setupDb);
     await IciPolicy.Configure(setupDb);
+    var tenants = await setupDb.Tenants.Select(t => t.Id).ToListAsync();
+    foreach (var tenantId in tenants)
+    {
+        var roles = await setupDb.Roles.Where(r => r.TenantId == tenantId &&
+            (r.Name == "Admin" || r.Name == "Co-Admin")).Select(r => r.Name).ToListAsync();
+        foreach (var name in new[] { "Admin", "Co-Admin" }.Except(roles))
+            setupDb.Roles.Add(new Role { Id = ManagementRoleId(tenantId, name), TenantId = tenantId, Name = name });
+    }
+    await setupDb.SaveChangesAsync();
 }
 app.Run();
 

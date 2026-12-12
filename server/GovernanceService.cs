@@ -753,6 +753,8 @@ public class GovernanceService(
     {
         if (!grants.Contains("roles.assign"))
             return (403, "Role assignment permission required for access-bearing offices.");
+        if (Access.IsManagementRole(role?.Name))
+            return (403, "Management roles must be assigned directly by a platform administrator.");
         if (role != null && IciPolicy.IsRole(role.Name))
             return IsPresidentAppointment(role.Name, appointmentTitle) && administrator
                 ? null : (409, "Assign this office in Manage positions so its portfolio and coverage are applied.");
@@ -861,6 +863,8 @@ public class GovernanceService(
             );
             var role = await Db.Roles.Where(r => r.Id == p.GrantRoleId && r.TenantId == p.TenantId)
                 .Select(r => r.Name).SingleAsync();
+            Check(!Access.IsManagementRole(role),
+                "Management roles must be assigned directly by a platform administrator.", 403);
             if (!exists && IciPolicy.IsRole(role))
             {
                 Check(IsPresidentAppointment(role, pos.Title),

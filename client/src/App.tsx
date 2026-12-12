@@ -28,9 +28,14 @@ import {
   Wallet,
   ShieldCheck,
   Ellipsis,
+  Home,
+  CreditCard,
+  MessageCircle,
+  Users,
 } from "lucide-react";
 import "./navigation.css";
 import "./mobile.css";
+import SiteFooter from "./SiteFooter";
 import { navigationSections, canOpenTab, matchesTab, taskGroups, financeMenu, duesTab } from "./navigation";
 import { TenantBrand } from "./TenantBrand";
 import { LanguagePicker, useLanguage } from "./i18n";
@@ -132,7 +137,7 @@ const Operations = lazy(() => import("./pages/Operations"));
 const VerifyCertificate = lazy(() =>
   import("./pages/Operations").then((m) => ({ default: m.VerifyCertificate })),
 );
-const primaryNavigation = new Set(["home", "people", "networking", "leadership", "activities", "cards", "announcements", "communications", "certifications", "certification-management"]);
+const primaryNavigation = new Set(["home", "people", "networking", "leadership", "activities", "cards", "announcements", "communications", "certifications", "certification-management", "administration"]);
 const DelegatedPositions = lazy(() => import("./pages/DelegatedPositions"));
 const IciWorkspace = lazy(() => import("./pages/IciWorkspace"));
 const CertifiedPeople = lazy(() => import("./pages/CertifiedPeople"));
@@ -330,7 +335,13 @@ function Shell() {
   const showPositions = !!w && (me.data?.platformAdmin ||
     w.permissions.includes("ici.view") && ["Association Super Admin", "Main Admin", "National President", "Regional President"].includes(w.role));
   const positionsSelected = location.pathname === "/app/leadership/manage-positions";
-  const phoneTabs = ["home", "people", ...(showDues ? ["dues"] : ["leadership"]), "activities"]
+  const memberPhoneNav = w?.role === "Club Member";
+  const phoneTabs = memberPhoneNav ? [
+    { id: "home", to: "/app", label: "Home", icon: Home, selected: ["/app", "/app/", "/app/my-membership"].includes(location.pathname) },
+    { id: "cards", to: "/app/my-id", label: "ID card", icon: CreditCard, selected: location.pathname === "/app/my-id" },
+    { id: "activities", to: "/app/community", label: "Activity", icon: MessageCircle, selected: matchesTab(location.pathname, "/app/community") },
+    { id: "people", to: "/app/my-club-members", label: "My club", icon: Users, selected: ["/app/my-club-members", "/app/directory"].includes(location.pathname) },
+  ] : ["home", "people", ...(showDues ? ["dues"] : ["leadership"]), "activities"]
     .flatMap(id => {
       if (id === "dues") return [{ id, to: duesTab.to, label: "Dues", icon: Wallet, selected: duesSelected }];
       const section = visibleSections.find(candidate => candidate.id === id);
@@ -546,11 +557,7 @@ function Shell() {
             )}
             <button onClick={() => setOpen(true)} aria-expanded={open} aria-controls="organization-navigation" className={phoneMenuSelected ? "secondary active" : "secondary"}><i><Ellipsis size={22} aria-hidden="true"/></i><span>{t("More")}</span></button>
           </nav>
-          <footer>
-            Impact International{" "}
-            <span>Connected leadership. Meaningful impact.</span>
-            <span>Training · Business · Service · Leadership</span>
-          </footer>
+          <SiteFooter />
         </div>
       </div>
     </Context.Provider>
@@ -622,19 +629,27 @@ function Landing() {
           <div><div className="eyebrow">MEET OUR FOUNDER</div><h2>Gampa Nageshwer Rao</h2><p className="impact-founder-role">Founder, Impact International</p><p>His vision brings people together to develop their abilities, learn practical skills, and create positive change in their communities.</p><div className="impact-purpose"><div><h3>Our vision</h3><p>A knowledgeable speaker in every home and dedicated trainers serving every village, contributing to a harmonious and prosperous India.</p></div><div><h3>Our mission</h3><p>Help younger generations develop life skills and soft skills so they can contribute responsibly to society.</p></div></div><a href="https://impactinternational.in/about-us/" target="_blank" rel="noopener noreferrer">Explore our story →</a></div>
         </div>
         <figure className="impact-community"><img src="/brand/impact-community.webp" alt="Community gathering featured on the Impact International website" width="1600" height="1068" loading="lazy" /><figcaption>Learning together. Growing together. Creating impact.</figcaption></figure>
+        <p><a href="https://impactinternational.in/" target="_blank" rel="noopener noreferrer">Visit our official website ↗</a></p>
       </section>
-      <footer>
-        © {new Date().getFullYear()} Impact International · Training · Business · Service · Leadership
-        <a href="https://impactinternational.in/" target="_blank" rel="noopener noreferrer">Visit our official website ↗</a>
-      </footer>
     </div>
   );
 }
+
+function PublicPageLayout() {
+  return (
+    <div className="public-page-layout">
+      <div className="public-page-content"><Outlet /></div>
+      <SiteFooter />
+    </div>
+  );
+}
+
 export default function App() {
   return (
     <Suspense fallback={<Skeleton />}>
       <ImpactDocumentTitle />
       <Routes>
+        <Route element={<PublicPageLayout />}>
         <Route path="/verify/id/:token" element={<IdVerification />} />
         <Route
           path="/verify/certificates/:token"
@@ -659,6 +674,7 @@ export default function App() {
         ].map((p) => (
           <Route key={p} path={"/" + p} element={<Auth mode={p} />} />
         ))}
+        </Route>
         <Route path="/app" element={<Shell />}>
           <Route index element={<WorkspaceHome />} />
           <Route path="platform-dashboard" element={<PlatformAdminDashboard />} />
@@ -727,6 +743,7 @@ export default function App() {
           <Route path="audit" element={<Audit />} />
           <Route path="profile" element={<Profile />} />
         </Route>
+        <Route element={<PublicPageLayout />}>
         <Route
           path="*"
           element={
@@ -738,6 +755,7 @@ export default function App() {
             </div>
           }
         />
+        </Route>
       </Routes>
     </Suspense>
   );

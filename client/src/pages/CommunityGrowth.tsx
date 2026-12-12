@@ -1,5 +1,5 @@
-import {useState} from 'react';
-import {Link,useLocation,useParams} from 'react-router-dom';
+import {useEffect,useState} from 'react';
+import {Link,useLocation,useParams,useSearchParams} from 'react-router-dom';
 import {useQuery,useQueryClient} from '@tanstack/react-query';
 import {BriefcaseBusiness,MapPin,Users,ShieldCheck,ArrowRight,Star,Cloud,Check,X} from 'lucide-react';
 import {api} from '../api';
@@ -18,6 +18,14 @@ function Modal({title,close,children}:{title:string;close:()=>void;children:Reac
 function OpportunityBoard(){
  const qc=useQueryClient();const [search,setSearch]=useState(''),[view,setView]=useState('all'),[page,setPage]=useState(1),[edit,setEdit]=useState<Row>(),[selected,setSelected]=useState<Row>(),[error,setError]=useState<unknown>();
  const q=useGrowth('/opportunities?'+new URLSearchParams({search,mine:String(view==='mine'),matches:String(view==='matches'),page:String(page)}));const me=useGrowth('/networking/me');
+ const [params,setParams]=useSearchParams();
+ useEffect(()=>{
+   if(params.get('compose')!=='1'||!me.data)return;
+   if(me.data.eligible)setEdit({});
+   const next=new URLSearchParams(params);
+   next.delete('compose');
+   setParams(next,{replace:true});
+ },[params,me.data,setParams]);
  return <><PageHeader eyebrow="MEMBERS HELPING MEMBERS" title="Business opportunities" description="Find requirements, offer your skills, and grow through trusted introductions.">{me.data?.eligible&&<button onClick={()=>setEdit({})}><BriefcaseBusiness size={16}/>Post a requirement</button>}</PageHeader><div className="growth-hero"><BriefcaseBusiness size={40}/><div><h2>The right introduction starts with a clear need.</h2><p>Describe what you need. Members can respond privately, and business matches explain why they fit.</p></div></div>
  <div className="growth-filters"><label>Search opportunities<input value={search} maxLength={100} onChange={e=>{setSearch(e.target.value);setPage(1);}} placeholder="Accountant, website, training…"/></label><label>View<select value={view} onChange={e=>{setView(e.target.value);setPage(1);}}><option value="all">All open opportunities</option><option value="matches">Matches my business</option><option value="mine">My posts, including closed</option></select></label></div><ErrorBox error={q.error||error}/>
  {q.isPending?<Skeleton/>:<div className="growth-grid">{q.data?.items.map((o:Row)=><article className="growth-card" key={o.id}><span className="growth-kicker">{o.category}{o.subcategory?' / '+o.subcategory:''}</span><h2>{o.title}</h2><p className="growth-preserve">{o.body}</p><div className="business-tags">{o.tags.map((t:string)=><span key={t}>{t}</span>)}</div><small>{o.city||'Any location'} · Closes {o.closesOn} · {o.status}</small><div className="growth-actions"><button className="secondary" onClick={()=>setSelected(o)}>{o.canManage?'View responses':'Respond & see matches'}<ArrowRight size={14}/></button>{o.canManage&&<><button className="secondary" onClick={()=>setEdit(o)}>Edit</button><button className="secondary" onClick={async()=>{try{await api('/opportunities/'+o.id,'DELETE');qc.invalidateQueries({queryKey:['community-growth']});}catch(e){setError(e);}}}>Remove</button></>}</div></article>)}{!q.data?.items.length&&<div className="growth-empty"><BriefcaseBusiness size={30}/><h3>No opportunities in this view</h3><p>Add business categories and tags to your profile to improve matching.</p><Link to="/app/networking/profile">Update my business profile</Link></div>}</div>}

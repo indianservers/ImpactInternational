@@ -42,6 +42,9 @@ export default function MemberProfile({membershipId,directoryMode}:{membershipId
   const [remembered, setRemembered] = useState<Record<string, string>>({});
   const [requestedTab, setTab] = useState(params.get("tab")||"Complete profile"),
     [editing, setEditing] = useState(false),
+    [editEmail, setEditEmail] = useState(false),
+    [assignManagement, setAssignManagement] = useState(false),
+    [removeManagement, setRemoveManagement] = useState(false),
     [action, setAction] = useState(""),
     [error, setError] = useState<unknown>(),
     [message, setMessage] = useState(""),
@@ -54,7 +57,10 @@ export default function MemberProfile({membershipId,directoryMode}:{membershipId
   const repair = params.get("repair");
   useEffect(() => {
     if (!repair || !q.data || directory) return;
-    if (repair === "email" && q.data.canEditPerson) setEditing(true);
+    if (repair === "email" && q.data.canEditPerson) {
+      setEditEmail(true);
+      setEditing(true);
+    }
     if (repair === "link" && q.data.canManage) setAction("link");
     setParams(previous => {
       const next = new URLSearchParams(previous);
@@ -66,6 +72,7 @@ export default function MemberProfile({membershipId,directoryMode}:{membershipId
   function refresh() {
     qc.invalidateQueries({ queryKey: ["networking"] });
     qc.invalidateQueries({ queryKey: ["member-profile"] });
+    qc.invalidateQueries({ queryKey: ["management-accounts"] });
     qc.invalidateQueries({ queryKey: ["members"] });
     qc.invalidateQueries({ queryKey: ["member-metrics"] });
     qc.invalidateQueries({ queryKey: ["my-membership"] });
@@ -92,6 +99,10 @@ export default function MemberProfile({membershipId,directoryMode}:{membershipId
     p = d.person,
     m = d.membership,
     own = p.privacy != null;
+  const availableManagementRoles = ["Admin", "Co-Admin"].filter(
+    role => !d.roles?.some((assignment: { name: string }) => assignment.name === role),
+  );
+  const managementAssignments: { id: string; name: string }[] = d.managementAssignments ?? [];
   const tabs = [
     "Complete profile",
     "Overview",
@@ -146,11 +157,29 @@ export default function MemberProfile({membershipId,directoryMode}:{membershipId
         description={"Person reference · " + p.reference}
       >
         <div className="header-actions">
+          {d.canAssignManagementRole && availableManagementRoles.length > 0 && (
+            <button className="secondary" onClick={() => {
+              setError(null);
+              setAssignManagement(true);
+            }}><ShieldCheck size={15} /> Assign Admin / Co-Admin</button>
+          )}
+          {managementAssignments.length > 0 && (
+            <button className="secondary" onClick={() => {
+              setError(null);
+              setRemoveManagement(true);
+            }}>Remove Admin / Co-Admin</button>
+          )}
           {d.canEditPerson && (
-            <button className="secondary" onClick={() => setEditing(true)}>
-              <Pencil size={14} />
-              Edit profile
-            </button>
+            <>
+              <button className="secondary" onClick={() => setEditing(true)}>
+                <Pencil size={14} />
+                Edit profile
+              </button>
+              {!own && <button className="secondary" onClick={() => {
+                setEditEmail(true);
+                setEditing(true);
+              }}>Edit email</button>}
+            </>
           )}
           {d.hasCurrentCard && d.canCard && (
             <a
@@ -757,15 +786,15 @@ export default function MemberProfile({membershipId,directoryMode}:{membershipId
       {editing && (
         <MemberDrawer
           title="Edit member profile"
-          onClose={() => setEditing(false)}
+          onClose={() => { setEditing(false); setEditEmail(false); }}
         >
           <ErrorBox error={error} />
           <PersonEditor
             selfService={own}
             person={p}
-            initialTab={tab === "Business profile" ? "Professional" : "Personal"}
+            initialTab={editEmail ? "Contact" : tab === "Business profile" ? "Professional" : "Personal"}
             busy={busy}
-            onCancel={() => setEditing(false)}
+            onCancel={() => { setEditing(false); setEditEmail(false); }}
             onSave={async (person: any) => {
               if (
                 await mutation(
@@ -773,10 +802,64 @@ export default function MemberProfile({membershipId,directoryMode}:{membershipId
                   "PUT",
                   person,
                 )
-              )
+              ) {
                 setEditing(false);
+                setEditEmail(false);
+                if (m.status === "Active") setMessage("Profile saved. Membership remains active.");
+              }
             }}
           />
+        </MemberDrawer>
+      )}
+      {assignManagement && (
+        <MemberDrawer title="Assign a management role" onClose={() => {
+          if (!busy) setAssignManagement(false);
+        }}>
+          <p>Grant {p.displayName} management access at Impact International headquarters. Their existing roles will stay in place.</p>
+          <ErrorBox error={error} />
+          <form className="form-stack" onSubmit={async event => {
+            event.preventDefault();
+            const role = String(new FormData(event.currentTarget).get("managementRole") || "");
+            if (await mutation("/members/" + id + "/management-role", "POST", { role })) {
+              setAssignManagement(false);
+              setMessage(role + " access added. Existing roles are unchanged.");
+              qc.invalidateQueries({ queryKey: ["assignments"] });
+            }
+          }}>
+            <label>Management role
+              <select name="managementRole" defaultValue="" required disabled={busy}>
+                <option value="" disabled>Choose Admin or Co-Admin</option>
+                {availableManagementRoles.map(role => <option key={role}>{role}</option>)}
+              </select>
+            </label>
+            <button disabled={busy}>{busy ? "Assigning…" : "Assign management role"}</button>
+          </form>
+        </MemberDrawer>
+      )}
+      {removeManagement && (
+        <MemberDrawer title="Remove a management role" onClose={() => {
+          if (!busy) setRemoveManagement(false);
+        }}>
+          <p>Choose which headquarters role to remove from {p.displayName}. All other roles and memberships will stay in place.</p>
+          <ErrorBox error={error} />
+          <form className="form-stack" onSubmit={async event => {
+            event.preventDefault();
+            const id = new FormData(event.currentTarget).get("assignmentId");
+            const assignment = managementAssignments.find(item => item.id === id);
+            if (assignment && await mutation("/assignments/" + assignment.id, "DELETE", undefined)) {
+              setRemoveManagement(false);
+              setMessage(assignment.name + " access removed. Other roles are unchanged.");
+              qc.invalidateQueries({ queryKey: ["assignments"] });
+            }
+          }}>
+            <label>Management role
+              <select name="assignmentId" defaultValue="" required disabled={busy}>
+                <option value="" disabled>Choose the role to remove</option>
+                {managementAssignments.map(assignment => <option key={assignment.id} value={assignment.id}>{assignment.name}</option>)}
+              </select>
+            </label>
+            <button disabled={busy}>{busy ? "Removing…" : "Remove management role"}</button>
+          </form>
         </MemberDrawer>
       )}
       {action && (
