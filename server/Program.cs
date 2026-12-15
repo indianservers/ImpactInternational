@@ -217,6 +217,8 @@ api.MapIciPortal();
 api.MapDelegatedPositions();
 api.MapPresidentStatistics();
 api.MapMembershipAnalytics();
+api.MapGet("/analytics/logins", LoginAnalytics.Get);
+api.MapGet("/analytics/logins/status", LoginAnalytics.Status);
 api.MapMembershipWorkflows();
 api.MapPublicMembership();
 api.MapNetworking();

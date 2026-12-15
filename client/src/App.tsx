@@ -83,6 +83,7 @@ const MembershipApplications = lazy(
 const MembershipSettings = lazy(() => import("./pages/MembershipSettings"));
 const MemberImports = lazy(() => import("./pages/MemberImports"));
 const MembershipInsights = lazy(() => import("./pages/MembershipInsights"));
+const LoginAnalytics = lazy(() => import("./pages/LoginAnalytics"));
 const MembershipOperations = lazy(() => import("./pages/MembershipOperations"));
 const JoinInvitation = lazy(() =>
   import("./pages/MembershipPublic").then((m) => ({
@@ -321,6 +322,7 @@ function Shell() {
     label: section.id === "certification-management" && !canManageCertifications ? "Certification register" : section.label,
     tabs: section.tabs.filter((tab) => (tab.to !== "/app/certified-people" || canReviewCertifications) &&
       (tab.to !== "/app/certifications" || canManageCertifications) &&
+      (tab.to !== "/app/login-analytics" || !!me.data?.platformAdmin) &&
       (tab.to !== "/app/finance" || showLeadershipFinance) &&
       canOpenTab(tab, w?.permissions || [], experience.data?.disabledFeatures || []))
       .map(tab => tab.to === "/app/certified-people" && !canManageCertifications ? {...tab, label: "Certification register"} : tab),
@@ -691,6 +693,7 @@ export default function App() {
           <Route path="approvals" element={<MembershipApplications review />} />
           <Route path="imports" element={<MemberImports />} />
           <Route path="membership-insights" element={<MembershipInsights />} />
+          <Route path="login-analytics" element={<LoginAnalytics />} />
           <Route path="membership-insights/:workspace" element={<MembershipInsights />} />
           <Route path="membership-settings" element={<MembershipSettings />} />
           <Route path="membership-alerts" element={<MembershipAlerts />} />

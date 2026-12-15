@@ -16,7 +16,9 @@ export default function Auth({ mode }: {
     const nav = useNavigate(), qc = useQueryClient();
     const [show, setShow] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState<unknown>(), [message, setMessage] = useState("");
     useEffect(() => { setMessage(""); setError(null); }, [mode]);
-    const methods = useQuery<any>({ queryKey: ["auth-methods"], queryFn: () => api("/auth/methods"), enabled: mode === "login", staleTime: 0 });
+    const methods = useQuery<{ googleEnabled: boolean }>({ queryKey: ["auth-methods"], queryFn: () => api("/auth/methods"), enabled: mode === "login", staleTime: 0 });
+    const loadingSignIn = mode === "login" && !methods.data && methods.isFetching;
+    const signInUnavailable = mode === "login" && !methods.data && methods.isError && !loadingSignIn;
     function finishSignIn(signedIn: {
         pendingMembership?: boolean;
     }) {
@@ -109,6 +111,17 @@ export default function Auth({ mode }: {
         <h1>{t(signup ? "Create your account" : forgot ? mode === "resend-verification" ? "Verify your email" : "Forgot password?" : complete ? "Secure your account" : "Welcome back")}</h1>
         <p>{t(signup ? portalOnly ? "Join workshops and certifications. No club membership is required." : "Choose your community and introduce yourself. Your club or region president will review your application." : forgot ? mode === "resend-verification" ? "Enter your registered email and we’ll send a new verification link." : "Enter your registered email and we’ll send a link to reset your password." : complete ? "Complete your secure account request." : methods.data?.googleEnabled === false ? "Sign in with your verified email." : "Sign in with the Google account that matches your registered email.")}</p>
         {signup && message ? <section className="signup-pending success" role="status"><h2>{t(portalOnly ? "Verify your account" : "Pending approval")}</h2><p>{t(message)}</p><p>{t(portalOnly ? "After verifying your email, sign in and open My certifications to join the learning portal. No club is required." : "Your signup does not grant active membership or club access.")}</p><Link className="button" to={portalOnly ? "/login?returnTo=%2Fapp%2Fmy-certifications" : "/login?applicant=1"}>{t("Sign in after verifying your email")}</Link></section> : <form onSubmit={submit} className="form-stack">
+          {loadingSignIn && <p role="status">{t("Loading sign-in options…")}</p>}
+          {signInUnavailable && <>
+            <div className="auth-error" role="alert">
+              <CircleAlert size={27} aria-hidden="true"/>
+              <div>
+                <strong>{t("Sign-in is temporarily unavailable")}</strong>
+                <p className="error">{t("Try again in a moment.")}</p>
+              </div>
+            </div>
+            <button type="button" className="secondary" onClick={() => void methods.refetch()}>{t("Try again")}</button>
+          </>}
           {mode === "login" && methods.data?.googleEnabled && <>
             <button className="auth-google" type="button" disabled={busy} onClick={googleLogin}>
               <svg aria-hidden="true" viewBox="0 0 48 48" width="20" height="20"><path fill="#4285F4" d="M43.6 24.5c0-1.4-.1-2.8-.4-4.2H24v8h11a9.4 9.4 0 0 1-4.1 6.2v5.2h6.7c3.9-3.6 6-8.8 6-15.2Z"/><path fill="#34A853" d="M24 44c5.5 0 10.1-1.8 13.5-4.9l-6.7-5.2c-1.8 1.2-4.1 1.9-6.8 1.9-5.3 0-9.9-3.6-11.5-8.5H5.6v5.4A20.4 20.4 0 0 0 24 44Z"/><path fill="#FBBC05" d="M12.5 27.3a12.2 12.2 0 0 1 0-7.7v-5.4H5.6a20.3 20.3 0 0 0 0 18.5l6.9-5.4Z"/><path fill="#EA4335" d="M24 11.1c3 0 5.6 1 7.7 3l5.8-5.8A19.5 19.5 0 0 0 24 3a20.4 20.4 0 0 0-18.4 11.2l6.9 5.4c1.6-4.9 6.2-8.5 11.5-8.5Z"/></svg>{t("Continue with Google")}</button>
@@ -168,7 +181,7 @@ export default function Auth({ mode }: {
                 <p>{t("This Impact International test service stores your profile and security activity to provide organizational access. Do not submit sensitive production data. Contact your Impact administrator for account and data requests. Production legal terms must be reviewed before launch.")}</p>
               </details>
             </>)}
-          {!!(error || methods.error) && <div className="auth-error"><CircleAlert size={27} aria-hidden="true"/><div><strong>{t("Request failed")}</strong><ErrorBox error={error || methods.error}/></div></div>}
+          {!!error && <div className="auth-error"><CircleAlert size={27} aria-hidden="true"/><div><strong>{t("Request failed")}</strong><ErrorBox error={error}/></div></div>}
           {message && (<div className="success" role="status">
               {message}
             </div>)}

@@ -1,0 +1,19 @@
+.login-periods, .login-results { display:grid; gap:1rem; margin-top:1rem; }
+.login-periods { grid-template-columns:repeat(3,1fr); }
+.login-status { grid-template-columns:repeat(2,1fr); }
+.login-accounts { max-height:55vh; overflow:auto; }
+.login-accounts table { width:100%; }
+.login-accounts td { white-space:normal; overflow-wrap:anywhere; }
+.login-paging { display:flex; flex-wrap:wrap; align-items:center; gap:1rem; margin:1rem 0; }
+.login-periods button { display:grid; justify-items:start; justify-content:start; height:auto; padding:1rem; white-space:normal; text-align:left; }
+.login-periods strong { font-size:1.3rem; }
+.login-results { grid-template-columns:minmax(275px,1fr) minmax(0,3fr); align-items:start; }
+.login-results .panel { overflow:auto; max-height:70vh; min-width:0; }
+.login-report .login-day { display:grid; grid-template-columns:repeat(3,1fr); width:100%; text-align:right; padding:.55rem; margin-bottom:.25rem; }
+.login-day span:first-child { text-align:left; }
+.login-results table { width:100%; }
+.login-results td:first-child { overflow-wrap:anywhere; white-space:normal; }
+@media(max-width:800px) {
+  .login-periods, .login-results { grid-template-columns:100%; }
+  .login-results .panel:first-child { max-height:16rem; }
+}

@@ -57,6 +57,7 @@ const featureSections = [
   { id: "intelligence", label: "Intelligence", icon: ChartNoAxesCombined, tabs: [tab("Intelligence", "/intelligence", "intelligence.assistant")] },
   { id: "administration", label: "Administration", icon: Settings, tabs: [
     tab("Roles & access", "/administration", "roles.view"), tab("Audit trail", "/audit", "audit.view"), tab("Impact settings", "/settings", "settings.view"),
+    tab("Login analytics", "/login-analytics"),
   ] },
   { id: "certifications", label: "Certifications", icon: Award, tabs: [tab("Certifications", "/my-certifications")] },
   { id: "certification-management", label: "Manage Certifications", icon: ClipboardCheck, tabs: [
